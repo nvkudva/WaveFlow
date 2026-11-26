@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveFlow</string>
+    <string name="accessibility_service_label">WaveFlow Live Typing</string>
+    <string name="accessibility_service_description">Streams your voice dictation and AI text corrections directly into any focused text field.</string>
+    <string name="notification_channel_pill">WaveFlow Floating Pill</string>
+    <string name="notification_pill_title">WaveFlow is ready</string>
+    <string name="notification_pill_listening">Listening continuously…</string>
+    <string name="notification_pill_text">Tap the floating mic anywhere to dictate.</string>
+</resources>

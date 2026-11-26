@@ -1,0 +1,20 @@
+- [x] Scaffold Gradle multi-module project (`:core`, `:voice`, `:llm`, `:app`)
+- [x] Implement `LiveStreamBuffer` and `FieldBridge` + unit tests
+- [x] Implement `WaveFlowAccessibilityService` for system-wide live text injection
+- [x] Implement `ContinuousSpeechSession` and `FlowVoiceCoordinator` (Google Voice + Local Parakeet)
+- [x] Implement `ContinuousAiFixController` (auto-fix toggle + rules + local LLM + undo) + unit tests
+- [x] Implement `FloatingPillService` and `FloatingPillView` (draggable, edge-snapping mic + AI fix pill + live waveform)
+- [x] Implement Jetpack Compose companion app (Home, Setup Checklist, Live Playground, Models & Settings)
+- [x] Run unit tests and debug APK build
+- [x] Emulator Test Loop 1: boot emulator, install, test overlay + accessibility + live playground + AI fix, fix bugs
+- [x] Emulator Test Loop 2: verify fixes, edge cases, final screenshot check
+- [x] Upgrade implicit formatting (colon/phrase/step lists, spoken emails, paragraphs, LLM few-shot)
+- [x] Add wake-word gated `"Flow, ..."` spoken action and formatting commands (`send`, `search`, `bold`, `italic`, `highlight`, `scratch`, `undo`)
+- [x] Add spoken number-to-digit conversion (`"thirty-two"` -> `"32"`, decimals, percentages, currency, times)
+- [x] Fix stale mic animation on field focus with recognizer timeouts and focus-lost auto-stop
+- [x] Add Auto Listen on focus toggled via notification strip and double-tapping the pill
+- [x] Add 3-layer near-field speaker isolation (beamforming + AGC off + adaptive distance gate + Google Voice RMS gate + personal SpeakerNet voiceprint enrollment)
+- [x] Fix foldable screen-switch pill positioning (remove `FLAG_LAYOUT_NO_LIMITS`, clamp via `currentWindowMetrics` on config change and show)
+- [x] Add press-and-hold walkie-talkie push-to-talk gesture on the floating pill
+- [x] Fix Auto Fix post-stop interference, live-partial guard, field-switch cancel, and cursor preservation
+- [x] Upgrade persistent notification panel (Auto toggle, Show/Hide Pill without quitting, Copy Last transcript, swipe-away to quit with toast)
