@@ -48,6 +48,10 @@
                 android:value="Floating voice dictation and AI correction overlay pill" />
         </service>
 
+        <receiver
+            android:name=".overlay.NotificationQuitReceiver"
+            android:exported="false" />
+
         <service
             android:name=".field.WaveFlowAccessibilityService"
             android:exported="false"

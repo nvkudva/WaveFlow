@@ -1,7 +1,12 @@
 package com.waveflow.app
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -54,5 +59,23 @@ class FlowStateBusTest {
         assertEquals(20, history.size)
         assertEquals("utterance 25", history.first())
         assertEquals("utterance 6", history.last())
+    }
+
+    @Test
+    fun `requestQuit notifies active collectors and does not replay to late relaunches`() = runTest {
+        var received = false
+        val job = launch {
+            FlowStateBus.quitEvents.first()
+            received = true
+        }
+        testScheduler.runCurrent()
+        FlowStateBus.requestQuit()
+        testScheduler.runCurrent()
+        job.join()
+        assertTrue(received)
+
+        // A relaunched MainActivity subscribing later must not receive the old quit event.
+        val replayed = withTimeoutOrNull(50) { FlowStateBus.quitEvents.first() }
+        assertNull(replayed)
     }
 }

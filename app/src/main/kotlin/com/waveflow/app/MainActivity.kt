@@ -7,9 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.lifecycleScope
 import com.waveflow.app.field.FieldBridge
 import com.waveflow.app.ui.WaveFlowScreen
 import com.waveflow.app.ui.WaveFlowTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -29,6 +31,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            FlowStateBus.quitEvents.collect {
+                finishAndRemoveTask()
+            }
+        }
         val app = application as WaveFlowApp
         setContent {
             WaveFlowTheme {

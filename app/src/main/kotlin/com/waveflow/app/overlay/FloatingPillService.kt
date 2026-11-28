@@ -70,6 +70,7 @@ class FloatingPillService : Service() {
     private var autoListenStartJob: kotlinx.coroutines.Job? = null
     private var hasEditableFocus: Boolean = FieldBridge.isEditableFocused
     private var isPillManuallyHidden: Boolean = false
+    private var isQuitting: Boolean = false
     private var lastNotifiedListening: Boolean? = null
     private var lastNotifiedAutoListen: Boolean? = null
     private var lastNotifiedPillHidden: Boolean? = null
@@ -157,6 +158,7 @@ class FloatingPillService : Service() {
 
         serviceScope.launch {
             FlowStateBus.state.collectLatest { snapshot ->
+                if (isQuitting) return@collectLatest
                 val isListening = snapshot.micState == MicUiState.LISTENING
                 FieldBridge.isProcessingActive = isListening ||
                     snapshot.micState == MicUiState.PREPARING ||
@@ -190,7 +192,14 @@ class FloatingPillService : Service() {
             }
 
             ACTION_QUIT_APP -> {
+                isQuitting = true
+                autoListenStartJob?.cancel()
+                focusLostStopJob?.cancel()
                 voiceCoordinator.cancelListening()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.cancel(PillNotificationBuilder.NOTIFICATION_ID)
+                FlowStateBus.requestQuit()
                 Toast.makeText(this, "WaveFlow stopped", Toast.LENGTH_SHORT).show()
                 stopSelf()
                 return START_NOT_STICKY
@@ -259,6 +268,9 @@ class FloatingPillService : Service() {
     }
 
     override fun onDestroy() {
+        isQuitting = true
+        autoListenStartJob?.cancel()
+        focusLostStopJob?.cancel()
         runCatching { unregisterReceiver(screenOffReceiver) }
         FieldBridge.removeObserver(focusObserver)
         FieldBridge.isProcessingActive = false
@@ -268,6 +280,9 @@ class FloatingPillService : Service() {
         aiFixController.destroy()
         VoiceEngines.releaseAll()
         serviceScope.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+            ?.cancel(PillNotificationBuilder.NOTIFICATION_ID)
         FlowStateBus.update {
             it.copy(
                 isPillServiceRunning = false,

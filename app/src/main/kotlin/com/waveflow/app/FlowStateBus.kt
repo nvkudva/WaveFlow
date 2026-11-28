@@ -1,7 +1,10 @@
 package com.waveflow.app
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -36,8 +39,15 @@ object FlowStateBus {
     private val _state = MutableStateFlow(FlowUiSnapshot())
     val state: StateFlow<FlowUiSnapshot> = _state.asStateFlow()
 
+    private val _quitEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val quitEvents: SharedFlow<Unit> = _quitEvents.asSharedFlow()
+
     fun update(transform: (FlowUiSnapshot) -> FlowUiSnapshot) {
         _state.update(transform)
+    }
+
+    fun requestQuit() {
+        _quitEvents.tryEmit(Unit)
     }
 
     fun recordTranscript(text: String) {

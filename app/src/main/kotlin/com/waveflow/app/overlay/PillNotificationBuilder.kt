@@ -44,7 +44,12 @@ object PillNotificationBuilder {
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val quitIntent = serviceIntent(context, 1, FloatingPillService.ACTION_QUIT_APP)
+        val quitIntent = PendingIntent.getBroadcast(
+            context,
+            1,
+            Intent(context, NotificationQuitReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val autoListenIntent = serviceIntent(context, 2, FloatingPillService.ACTION_TOGGLE_AUTO_LISTEN)
         val togglePillIntent = serviceIntent(context, 3, FloatingPillService.ACTION_TOGGLE_PILL_VISIBILITY)
         val copyLastIntent = serviceIntent(context, 4, FloatingPillService.ACTION_COPY_LAST)
