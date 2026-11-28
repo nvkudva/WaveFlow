@@ -258,7 +258,7 @@ class FloatingPillService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !voiceCoordinator.isActive) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && !voiceCoordinator.isActive) {
             VoiceEngines.releaseAll()
         }
     }

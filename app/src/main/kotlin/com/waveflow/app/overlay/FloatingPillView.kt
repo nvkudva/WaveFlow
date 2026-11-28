@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -18,15 +19,16 @@ import kotlin.math.sin
  *  - Tap: start / stop continuous voice dictation (with Auto AI Fix always active)
  *  - Drag: reposition anywhere and snap cleanly to the nearest screen edge
  */
-class FloatingPillView(
+class FloatingPillView @JvmOverloads constructor(
     context: Context,
-    private val onMicTap: () -> Unit,
-    private val onDoubleTap: () -> Unit,
-    private val onHoldTalkStart: () -> Unit,
-    private val onHoldTalkEnd: () -> Unit,
-    private val onDragBy: (dx: Int, dy: Int) -> Unit,
-    private val onDragEnd: () -> Unit,
-) : View(context) {
+    attrs: AttributeSet? = null,
+    private val onMicTap: () -> Unit = {},
+    private val onDoubleTap: () -> Unit = {},
+    private val onHoldTalkStart: () -> Unit = {},
+    private val onHoldTalkEnd: () -> Unit = {},
+    private val onDragBy: (dx: Int, dy: Int) -> Unit = { _, _ -> },
+    private val onDragEnd: () -> Unit = {},
+) : View(context, attrs) {
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
@@ -254,18 +256,18 @@ class FloatingPillView(
 
         // Dynamic border ring
         borderPaint.color = when {
-            state.micState == MicUiState.LISTENING -> Color.parseColor("#EEA855F7")
-            state.aiFixState == AiFixUiState.RUNNING -> Color.parseColor("#EE22D3EE")
-            state.micState == MicUiState.ERROR -> Color.parseColor("#EEFB7185")
-            state.autoListenEnabled -> Color.parseColor("#CC34D399")
-            else -> Color.parseColor("#44FFFFFF")
+            state.micState == MicUiState.LISTENING -> COLOR_BORDER_LISTENING
+            state.aiFixState == AiFixUiState.RUNNING -> COLOR_BORDER_AI_FIX
+            state.micState == MicUiState.ERROR -> COLOR_BORDER_ERROR
+            state.autoListenEnabled -> COLOR_BORDER_AUTO_LISTEN
+            else -> COLOR_BORDER_IDLE
         }
         canvas.drawCircle(cx, cy, outerR, borderPaint)
 
         // Inner orb + icon / live waveform
         when (state.micState) {
             MicUiState.LISTENING -> {
-                orbPaint.color = Color.parseColor("#A855F7")
+                orbPaint.color = COLOR_ORB_LISTENING
                 val pulse = (sin(animPhase.toDouble()).toFloat() * 0.5f + 0.5f)
                 glowPaint.color = Color.argb((110 + (pulse * 120).toInt()).coerceIn(0, 255), 168, 85, 247)
                 canvas.drawCircle(cx, cy, innerR + dp(2f) + dp(1.5f) * pulse, glowPaint)
@@ -274,22 +276,22 @@ class FloatingPillView(
             }
 
             MicUiState.PREPARING, MicUiState.FINALIZING, MicUiState.REFINING -> {
-                orbPaint.color = Color.parseColor("#7C3AED")
+                orbPaint.color = COLOR_ORB_BUSY
                 canvas.drawCircle(cx, cy, innerR, orbPaint)
                 drawWaveformBars(canvas, cx, cy, forcedAmp = 0.38f)
             }
 
             MicUiState.ERROR -> {
-                orbPaint.color = Color.parseColor("#E11D48")
+                orbPaint.color = COLOR_ORB_ERROR
                 canvas.drawCircle(cx, cy, innerR, orbPaint)
                 drawMicGlyph(canvas, cx, cy)
             }
 
             MicUiState.IDLE -> {
                 orbPaint.color = if (state.aiFixState == AiFixUiState.RUNNING) {
-                    Color.parseColor("#0891B2")
+                    COLOR_ORB_AI_FIX
                 } else {
-                    Color.parseColor("#7C5CFF")
+                    COLOR_ORB_IDLE
                 }
                 canvas.drawCircle(cx, cy, innerR, orbPaint)
                 drawMicGlyph(canvas, cx, cy)
@@ -308,6 +310,18 @@ class FloatingPillView(
     companion object {
         private const val DOUBLE_TAP_TIMEOUT_MS = 240L
         private const val HOLD_TO_TALK_MS = 280L
+
+        private val COLOR_BORDER_LISTENING = Color.parseColor("#EEA855F7")
+        private val COLOR_BORDER_AI_FIX = Color.parseColor("#EE22D3EE")
+        private val COLOR_BORDER_ERROR = Color.parseColor("#EEFB7185")
+        private val COLOR_BORDER_AUTO_LISTEN = Color.parseColor("#CC34D399")
+        private val COLOR_BORDER_IDLE = Color.parseColor("#44FFFFFF")
+
+        private val COLOR_ORB_LISTENING = Color.parseColor("#A855F7")
+        private val COLOR_ORB_BUSY = Color.parseColor("#7C3AED")
+        private val COLOR_ORB_ERROR = Color.parseColor("#E11D48")
+        private val COLOR_ORB_AI_FIX = Color.parseColor("#0891B2")
+        private val COLOR_ORB_IDLE = Color.parseColor("#7C5CFF")
     }
 
     private fun drawWaveformBars(canvas: Canvas, cx: Float, cy: Float, forcedAmp: Float? = null) {
