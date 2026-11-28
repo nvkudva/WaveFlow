@@ -124,6 +124,44 @@ class FlowPreferences(private val prefs: SharedPreferences) {
         snippets = voiceSnippets,
     )
 
+    fun exportWordLists(): String = buildString {
+        appendLine("[Snippets]")
+        voiceSnippets.forEach { appendLine(it.serialize()) }
+        appendLine()
+        appendLine("[Dictionary]")
+        personalDictionary.forEach { appendLine(it.serialize()) }
+    }.trim()
+
+    fun importWordLists(raw: String): Int {
+        var section = "dictionary"
+        val newSnippets = mutableListOf<DictionaryEntry>()
+        val newDict = mutableListOf<DictionaryEntry>()
+        raw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.equals("[Snippets]", ignoreCase = true) -> section = "snippets"
+                trimmed.equals("[Dictionary]", ignoreCase = true) -> section = "dictionary"
+                trimmed.isNotEmpty() -> {
+                    val parsed = DictionaryEntry.parse(trimmed) ?: return@forEach
+                    if (section == "snippets") newSnippets.add(parsed) else newDict.add(parsed)
+                }
+            }
+        }
+        if (newSnippets.isNotEmpty()) {
+            val merged = voiceSnippets.filterNot { old ->
+                newSnippets.any { it.spoken.equals(old.spoken, ignoreCase = true) }
+            } + newSnippets
+            voiceSnippets = merged
+        }
+        if (newDict.isNotEmpty()) {
+            val merged = personalDictionary.filterNot { old ->
+                newDict.any { it.spoken.equals(old.spoken, ignoreCase = true) }
+            } + newDict
+            personalDictionary = merged
+        }
+        return newSnippets.size + newDict.size
+    }
+
     var pillYFraction: Float
         get() = prefs.getFloat(KEY_PILL_Y_FRACTION, 0.55f).coerceIn(0.1f, 0.9f)
         set(value) = prefs.edit().putFloat(KEY_PILL_Y_FRACTION, value.coerceIn(0.1f, 0.9f)).apply()
