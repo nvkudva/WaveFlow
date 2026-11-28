@@ -1,0 +1,756 @@
+package com.waveflow.app.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vboard.app.models.ModelDownloadService
+import com.vboard.app.voice.SpeakerIsolationMode
+import com.vboard.core.model.ModelCatalog
+import com.vboard.core.model.ModelKind
+import com.vboard.core.model.ModelPack
+import com.vboard.core.model.PackState
+import com.waveflow.app.FlowStateBus
+import com.waveflow.app.SpeechBackend
+import com.waveflow.app.WaveFlowApp
+import com.waveflow.app.format.DictionaryEntry
+import com.waveflow.app.overlay.FloatingPillService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val flowPrefs = app.flowPrefs
+    val downloadStates by ModelDownloadService.states.collectAsState()
+
+    var selectedBackend by remember { mutableStateOf(flowPrefs.speechBackend) }
+    var isolationMode by remember { mutableStateOf(flowPrefs.speakerIsolationMode) }
+    var voiceprintLock by remember { mutableStateOf(flowPrefs.voiceprintLockEnabled) }
+    var voiceprintEnrolled by remember { mutableStateOf(app.voiceRuntime.voiceprintVerifier.isEnrolled()) }
+    var isEnrollingVoice by remember { mutableStateOf(false) }
+    var enrollmentStatus by remember { mutableStateOf<String?>(null) }
+    var autoListen by remember { mutableStateOf(flowPrefs.autoListenOnFocus) }
+    var continuousListening by remember { mutableStateOf(flowPrefs.continuousListening) }
+    var autoAiFix by remember { mutableStateOf(flowPrefs.autoAiFixEnabled) }
+    var llmRefine by remember { mutableStateOf(flowPrefs.llmRefineEnabled) }
+    var removeFillers by remember { mutableStateOf(flowPrefs.removeFillers) }
+    var selfCorrections by remember { mutableStateOf(flowPrefs.resolveSelfCorrections) }
+    var autoPunctuate by remember { mutableStateOf(flowPrefs.autoPunctuate) }
+    var smartLists by remember { mutableStateOf(flowPrefs.smartListsAndParagraphs) }
+    var appAware by remember { mutableStateOf(flowPrefs.appAwareFormatting) }
+    var voiceEditCommands by remember { mutableStateOf(flowPrefs.voiceEditCommandsEnabled) }
+    var autoHidePill by remember { mutableStateOf(flowPrefs.autoHidePillWhenIdle) }
+    var haptics by remember { mutableStateOf(flowPrefs.hapticsEnabled) }
+    var showAdvancedToggles by remember { mutableStateOf(false) }
+    var dictionary by remember { mutableStateOf(flowPrefs.personalDictionary) }
+    var newWordInput by remember { mutableStateOf("") }
+    var snippets by remember { mutableStateOf(flowPrefs.voiceSnippets) }
+    var newSnippetInput by remember { mutableStateOf("") }
+    var packRefreshTick by remember { mutableIntStateOf(0) }
+
+    var pendingDeletePack by remember { mutableStateOf<ModelPack?>(null) }
+    var confirmClearVoiceprint by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+
+    pendingDeletePack?.let { pack ->
+        ConfirmActionDialog(
+            title = "Delete ${pack.displayName}?",
+            message = "This removes the downloaded model files from your device. You can download them again anytime.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                pendingDeletePack = null
+                scope.launch {
+                    app.voiceRuntime.packInstaller.delete(pack)
+                    ModelDownloadService.publishRemoved(pack.id)
+                    packRefreshTick++
+                }
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
+
+    if (confirmClearVoiceprint) {
+        ConfirmActionDialog(
+            title = "Clear voiceprint?",
+            message = "Your saved voice profile will be deleted and speaker verification will turn off until you re-enroll.",
+            confirmLabel = "Clear",
+            onConfirm = {
+                confirmClearVoiceprint = false
+                app.voiceRuntime.voiceprintVerifier.clearProfile()
+                voiceprintEnrolled = false
+                enrollmentStatus = "Voiceprint cleared"
+            },
+            onDismiss = { confirmClearVoiceprint = false },
+        )
+    }
+
+    if (showImportDialog) {
+        ImportWordListsDialog(
+            onImport = { raw ->
+                val count = flowPrefs.importWordLists(raw)
+                snippets = flowPrefs.voiceSnippets
+                dictionary = flowPrefs.personalDictionary
+                showImportDialog = false
+                Toast.makeText(context, "Imported $count entries", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showImportDialog = false },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = "Models & Engine",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = WaveFlowColors.TextPrimary,
+        )
+
+        // Speech Recognition Engine Picker
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+            border = BorderStroke(1.dp, WaveFlowColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Speech Recognition",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                SpeechBackend.entries.forEach { backend ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                selectedBackend = backend
+                                flowPrefs.speechBackend = backend
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selectedBackend == backend,
+                            onClick = {
+                                selectedBackend = backend
+                                flowPrefs.speechBackend = backend
+                            },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = WaveFlowColors.Primary,
+                                unselectedColor = WaveFlowColors.TextSecondary,
+                            ),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column {
+                            Text(
+                                text = backend.label,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WaveFlowColors.TextPrimary,
+                            )
+                            Text(
+                                text = backend.description,
+                                fontSize = 12.sp,
+                                color = WaveFlowColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // On-Device Models
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+            border = BorderStroke(1.dp, WaveFlowColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Local On-Device Models",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                ModelCatalog.packs.forEachIndexed { idx, pack ->
+                    if (idx > 0) HorizontalDivider(color = WaveFlowColors.Border)
+                    val diskState = remember(pack.id, downloadStates[pack.id], packRefreshTick) {
+                        downloadStates[pack.id] ?: app.voiceRuntime.packInstaller.stateOf(pack)
+                    }
+                    ModelPackRow(
+                        pack = pack,
+                        state = diskState,
+                        onDownload = { ModelDownloadService.startAllowingMetered(context, pack.id) },
+                        onCancel = { ModelDownloadService.cancel(context, pack.id) },
+                        onDelete = { pendingDeletePack = pack },
+                    )
+                }
+            }
+        }
+
+        // Speaker & Noise Isolation
+        val speakerPack = remember { ModelCatalog.byKind(ModelKind.SPEAKER_ID).firstOrNull() }
+        val speakerPackState = remember(speakerPack?.id, downloadStates[speakerPack?.id], packRefreshTick) {
+            speakerPack?.let { downloadStates[it.id] ?: app.voiceRuntime.packInstaller.stateOf(it) }
+        }
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+            border = BorderStroke(1.dp, WaveFlowColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Speaker & Noise Isolation",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                Text(
+                    text = "Blocks distant voices with dual-mic beamforming and near-field gating.",
+                    fontSize = 12.sp,
+                    color = WaveFlowColors.TextSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SpeakerIsolationMode.entries.forEach { mode ->
+                        val selected = isolationMode == mode
+                        OutlinedButton(
+                            onClick = {
+                                isolationMode = mode
+                                flowPrefs.speakerIsolationMode = mode
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) WaveFlowColors.Primary else WaveFlowColors.Border,
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) WaveFlowColors.Primary.copy(alpha = 0.16f) else Color.Transparent,
+                                contentColor = if (selected) WaveFlowColors.TextPrimary else WaveFlowColors.TextSecondary,
+                            ),
+                        ) {
+                            Text(mode.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Text(
+                    text = isolationMode.description,
+                    fontSize = 11.sp,
+                    color = WaveFlowColors.TextSecondary,
+                )
+
+                HorizontalDivider(color = WaveFlowColors.Border)
+
+                Text(
+                    text = "Personal Voiceprint (Local Parakeet)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                val speakerModelReady = speakerPackState == PackState.Installed &&
+                    app.voiceRuntime.speakerModelPath() != null
+                if (!speakerModelReady && speakerPack != null) {
+                    Text(
+                        text = "Download the 23 MB SpeakerNet model to enroll your voice and reject other speakers.",
+                        fontSize = 12.sp,
+                        color = WaveFlowColors.TextSecondary,
+                    )
+                    Button(
+                        onClick = { ModelDownloadService.startAllowingMetered(context, speakerPack.id) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download Voiceprint AI (23 MB)", fontSize = 12.sp)
+                    }
+                } else {
+                    if (voiceprintEnrolled) {
+                        ToggleRow(
+                            title = "Only transcribe my voice",
+                            subtitle = "Rejects other speakers even when nearby",
+                            checked = voiceprintLock,
+                            onCheckedChange = {
+                                voiceprintLock = it
+                                flowPrefs.voiceprintLockEnabled = it
+                            },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            enabled = !isEnrollingVoice,
+                            onClick = {
+                                val modelPath = app.voiceRuntime.speakerModelPath()
+                                if (modelPath == null) {
+                                    enrollmentStatus = "Download Voiceprint AI first."
+                                    return@Button
+                                }
+                                isEnrollingVoice = true
+                                enrollmentStatus = "Speak naturally for 4 seconds…"
+                                scope.launch {
+                                    val enrolled = withContext(Dispatchers.IO) {
+                                        app.voiceRuntime.voiceprintVerifier.recordAndEnroll(modelPath)
+                                    }
+                                    isEnrollingVoice = false
+                                    if (enrolled) {
+                                        voiceprintEnrolled = true
+                                        enrollmentStatus = "Voiceprint saved ✓"
+                                    } else {
+                                        enrollmentStatus = "Could not capture clear voice — speak closer and retry."
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                        ) {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isEnrollingVoice -> "Recording (4s)…"
+                                    voiceprintEnrolled -> "Re-enroll Voice"
+                                    else -> "Enroll My Voice (4s)"
+                                },
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (voiceprintEnrolled && !isEnrollingVoice) {
+                            OutlinedButton(
+                                onClick = { confirmClearVoiceprint = true },
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Clear", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    enrollmentStatus?.let { msg ->
+                        Text(
+                            text = msg,
+                            fontSize = 12.sp,
+                            color = WaveFlowColors.Primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Dictation & AI Cleanup Toggles (core visible + collapsible advanced)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+            border = BorderStroke(1.dp, WaveFlowColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Dictation & AI Cleanup",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                ToggleRow(
+                    title = "Auto Listen on focus",
+                    subtitle = "Start listening when focusing a field or double-tapping pill",
+                    checked = autoListen,
+                    onCheckedChange = {
+                        autoListen = it
+                        flowPrefs.autoListenOnFocus = it
+                        if (FlowStateBus.state.value.isPillServiceRunning) {
+                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
+                        }
+                    },
+                )
+                ToggleRow(
+                    title = "Continuous listening",
+                    subtitle = "Stay listening across pauses until stopped",
+                    checked = continuousListening,
+                    onCheckedChange = {
+                        continuousListening = it
+                        flowPrefs.continuousListening = it
+                    },
+                )
+                ToggleRow(
+                    title = "Auto AI Fix",
+                    subtitle = "Polish and format dictated text automatically",
+                    checked = autoAiFix,
+                    onCheckedChange = {
+                        autoAiFix = it
+                        flowPrefs.autoAiFixEnabled = it
+                        if (FlowStateBus.state.value.isPillServiceRunning) {
+                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
+                        }
+                    },
+                )
+                ToggleRow(
+                    title = "Local LLM refinement (Qwen 3)",
+                    subtitle = "Refine dictated sentences on-device",
+                    checked = llmRefine,
+                    onCheckedChange = {
+                        llmRefine = it
+                        flowPrefs.llmRefineEnabled = it
+                    },
+                )
+
+                HorizontalDivider(color = WaveFlowColors.Border)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showAdvancedToggles = !showAdvancedToggles }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showAdvancedToggles) "Hide formatting & pill options" else "Formatting & pill options (8)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WaveFlowColors.Primary,
+                    )
+                    Icon(
+                        imageVector = if (showAdvancedToggles) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = WaveFlowColors.Primary,
+                    )
+                }
+
+                if (showAdvancedToggles) {
+                    ToggleRow(
+                        title = "Remove filler words",
+                        subtitle = "Clean out 'um', 'uh', and false starts",
+                        checked = removeFillers,
+                        onCheckedChange = {
+                            removeFillers = it
+                            flowPrefs.removeFillers = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "Resolve self-corrections",
+                        subtitle = "Turn '5 PM, actually no 6 PM' into '6 PM'",
+                        checked = selfCorrections,
+                        onCheckedChange = {
+                            selfCorrections = it
+                            flowPrefs.resolveSelfCorrections = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "Auto-punctuate & capitalize",
+                        subtitle = "Add punctuation without saying 'period'",
+                        checked = autoPunctuate,
+                        onCheckedChange = {
+                            autoPunctuate = it
+                            flowPrefs.autoPunctuate = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "Auto-format lists & paragraphs",
+                        subtitle = "Format spoken points into lists and paragraphs",
+                        checked = smartLists,
+                        onCheckedChange = {
+                            smartLists = it
+                            flowPrefs.smartListsAndParagraphs = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "App-aware formatting",
+                        subtitle = "Email layout in mail apps, casual tone in chat",
+                        checked = appAware,
+                        onCheckedChange = {
+                            appAware = it
+                            flowPrefs.appAwareFormatting = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "Voice Edit commands",
+                        subtitle = "Say 'Flow, make that shorter', 'Flow, bullet that', or 'Flow, send'",
+                        checked = voiceEditCommands,
+                        onCheckedChange = {
+                            voiceEditCommands = it
+                            flowPrefs.voiceEditCommandsEnabled = it
+                        },
+                    )
+                    ToggleRow(
+                        title = "Auto-hide pill when idle",
+                        subtitle = "Show pill only when a text field is focused",
+                        checked = autoHidePill,
+                        onCheckedChange = {
+                            autoHidePill = it
+                            flowPrefs.autoHidePillWhenIdle = it
+                            if (FlowStateBus.state.value.isPillServiceRunning) {
+                                FloatingPillService.sendAction(context, FloatingPillService.ACTION_REFRESH_VISIBILITY)
+                            }
+                        },
+                    )
+                    ToggleRow(
+                        title = "Haptic feedback",
+                        subtitle = "Subtle vibration cue on mic start and stop",
+                        checked = haptics,
+                        onCheckedChange = {
+                            haptics = it
+                            flowPrefs.hapticsEnabled = it
+                        },
+                    )
+                }
+            }
+        }
+
+        // Snippets & Personal Dictionary Cards
+        WordListCard(
+            title = "Voice Snippets",
+            subtitle = "Expand spoken shortcuts (e.g. \"my email -> me@domain.com\")",
+            placeholder = "trigger -> expansion",
+            input = newSnippetInput,
+            onInputChange = { newSnippetInput = it },
+            entries = snippets,
+            onAdd = {
+                val parsed = DictionaryEntry.parse(newSnippetInput) ?: return@WordListCard
+                val updated = snippets.filterNot { it.spoken.equals(parsed.spoken, ignoreCase = true) } + parsed
+                snippets = updated
+                flowPrefs.voiceSnippets = updated
+                newSnippetInput = ""
+            },
+            onRemove = { entry ->
+                val updated = snippets - entry
+                snippets = updated
+                flowPrefs.voiceSnippets = updated
+            },
+        )
+
+        WordListCard(
+            title = "Personal Dictionary",
+            subtitle = "Add names or jargon (e.g. \"Supabase\" or \"wave flow -> WaveFlow\")",
+            placeholder = "Word or spoken -> written",
+            input = newWordInput,
+            onInputChange = { newWordInput = it },
+            entries = dictionary,
+            onAdd = {
+                val parsed = DictionaryEntry.parse(newWordInput) ?: return@WordListCard
+                val updated = dictionary.filterNot { it.spoken.equals(parsed.spoken, ignoreCase = true) } + parsed
+                dictionary = updated
+                flowPrefs.personalDictionary = updated
+                newWordInput = ""
+            },
+            onRemove = { entry ->
+                val updated = dictionary - entry
+                dictionary = updated
+                flowPrefs.personalDictionary = updated
+            },
+        )
+
+        // Export / Import Backup Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val exported = flowPrefs.exportWordLists()
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("WaveFlow Backup", exported))
+                    Toast.makeText(context, "Snippets & dictionary copied to clipboard", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, WaveFlowColors.Border),
+            ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = WaveFlowColors.Primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Export Lists", fontSize = 13.sp, color = WaveFlowColors.TextPrimary)
+            }
+            OutlinedButton(
+                onClick = { showImportDialog = true },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, WaveFlowColors.Border),
+            ) {
+                Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = WaveFlowColors.Primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Import Lists", fontSize = 13.sp, color = WaveFlowColors.TextPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordListCard(
+    title: String,
+    subtitle: String,
+    placeholder: String,
+    input: String,
+    onInputChange: (String) -> Unit,
+    entries: List<DictionaryEntry>,
+    onAdd: () -> Unit,
+    onRemove: (DictionaryEntry) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+        border = BorderStroke(1.dp, WaveFlowColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WaveFlowColors.TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = WaveFlowColors.TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = {
+                        Text(placeholder, fontSize = 13.sp, color = WaveFlowColors.TextSecondary)
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WaveFlowColors.Primary,
+                        unfocusedBorderColor = WaveFlowColors.Border,
+                        focusedTextColor = WaveFlowColors.TextPrimary,
+                        unfocusedTextColor = WaveFlowColors.TextPrimary,
+                        focusedContainerColor = WaveFlowColors.Background,
+                        unfocusedContainerColor = WaveFlowColors.Background,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Button(
+                    onClick = onAdd,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                ) {
+                    Text("Add", fontSize = 13.sp)
+                }
+            }
+            entries.forEach { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(WaveFlowColors.Background)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = entry.serialize(),
+                        fontSize = 13.sp,
+                        color = WaveFlowColors.TextPrimary,
+                    )
+                    IconButton(
+                        onClick = { onRemove(entry) },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Remove",
+                            tint = WaveFlowColors.TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
