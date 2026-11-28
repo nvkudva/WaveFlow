@@ -91,6 +91,38 @@ class VoiceprintVerifier(private val context: Context) {
         return saveProfile(listOf(embedding))
     }
 
+    /** Records [durationChunks] x 100ms of near-field audio on the calling background thread and enrolls it. */
+    fun recordAndEnroll(modelPath: String, durationChunks: Int = 40): Boolean {
+        val capture = AudioCapture()
+        val chunks = ArrayList<FloatArray>(durationChunks)
+        var totalSamples = 0
+        return try {
+            capture.start(nearFieldIsolation = true)
+            repeat(durationChunks) {
+                when (val read = capture.read()) {
+                    is AudioCapture.Read.Chunk -> {
+                        chunks.add(read.samples)
+                        totalSamples += read.samples.size
+                    }
+                    else -> return@repeat
+                }
+            }
+            val combined = FloatArray(totalSamples)
+            var offset = 0
+            for (c in chunks) {
+                c.copyInto(combined, destinationOffset = offset)
+                offset += c.size
+            }
+            enrollFromAudio(modelPath, combined)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Voiceprint enrollment capture failed", t)
+            false
+        } finally {
+            capture.requestStop()
+            capture.release()
+        }
+    }
+
     fun verify(
         modelPath: String,
         samples: FloatArray,

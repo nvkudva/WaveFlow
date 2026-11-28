@@ -70,7 +70,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vboard.app.models.ModelDownloadService
-import com.vboard.app.voice.AudioCapture
 import com.vboard.app.voice.SpeakerIsolationMode
 import com.vboard.core.model.ModelCatalog
 import com.vboard.core.model.ModelKind
@@ -767,7 +766,7 @@ private fun ModelsAndSettingsTab(app: WaveFlowApp) {
                                 enrollmentStatus = "Speak naturally for 4 seconds…"
                                 scope.launch {
                                     val enrolled = withContext(Dispatchers.IO) {
-                                        recordAndEnrollVoiceprint(app, modelPath)
+                                        app.voiceRuntime.voiceprintVerifier.recordAndEnroll(modelPath)
                                     }
                                     isEnrollingVoice = false
                                     if (enrolled) {
@@ -1265,36 +1264,6 @@ private fun PermissionRow(
                 Text(actionLabel, color = WaveFlowColors.Secondary, fontWeight = FontWeight.SemiBold)
             }
         }
-    }
-}
-
-private fun recordAndEnrollVoiceprint(app: WaveFlowApp, modelPath: String): Boolean {
-    val capture = AudioCapture()
-    val chunks = ArrayList<FloatArray>(40)
-    var totalSamples = 0
-    return try {
-        capture.start(nearFieldIsolation = true)
-        repeat(40) { // ~4 seconds at 100ms per chunk
-            when (val read = capture.read()) {
-                is AudioCapture.Read.Chunk -> {
-                    chunks.add(read.samples)
-                    totalSamples += read.samples.size
-                }
-                else -> return@repeat
-            }
-        }
-        val combined = FloatArray(totalSamples)
-        var offset = 0
-        for (c in chunks) {
-            c.copyInto(combined, destinationOffset = offset)
-            offset += c.size
-        }
-        app.voiceRuntime.voiceprintVerifier.enrollFromAudio(modelPath, combined)
-    } catch (_: Throwable) {
-        false
-    } finally {
-        capture.requestStop()
-        capture.release()
     }
 }
 

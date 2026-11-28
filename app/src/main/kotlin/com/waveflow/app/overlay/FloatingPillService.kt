@@ -3,9 +3,7 @@ package com.waveflow.app.overlay
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -30,14 +28,11 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.vboard.app.voice.VoiceEngines
 import com.waveflow.app.AiFixUiState
 import com.waveflow.app.FlowStateBus
-import com.waveflow.app.MainActivity
 import com.waveflow.app.MicUiState
-import com.waveflow.app.R
 import com.waveflow.app.WaveFlowApp
 import com.waveflow.app.field.FieldBridge
 import com.waveflow.app.field.FieldObserver
@@ -574,97 +569,38 @@ class FloatingPillService : Service() {
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             }
-            startForeground(NOTIFICATION_ID, notification, fgsType)
+            startForeground(PillNotificationBuilder.NOTIFICATION_ID, notification, fgsType)
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(PillNotificationBuilder.NOTIFICATION_ID, notification)
         }
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_pill),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                setShowBadge(false)
-            }
-            mgr.createNotificationChannel(channel)
-        }
+        PillNotificationBuilder.ensureChannel(this)
     }
 
     private fun updateNotification(listening: Boolean) {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(NOTIFICATION_ID, buildNotification(listening))
+        mgr.notify(PillNotificationBuilder.NOTIFICATION_ID, buildNotification(listening))
     }
 
     private fun buildNotification(listening: Boolean): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val quitIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, FloatingPillService::class.java).setAction(ACTION_QUIT_APP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val autoListenIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, FloatingPillService::class.java).setAction(ACTION_TOGGLE_AUTO_LISTEN),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val togglePillIntent = PendingIntent.getService(
-            this,
-            3,
-            Intent(this, FloatingPillService::class.java).setAction(ACTION_TOGGLE_PILL_VISIBILITY),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val copyLastIntent = PendingIntent.getService(
-            this,
-            4,
-            Intent(this, FloatingPillService::class.java).setAction(ACTION_COPY_LAST),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val autoListenOn = app.flowPrefs.autoListenOnFocus
-        val autoListenLabel = if (autoListenOn) "Auto: ON" else "Auto: OFF"
-        val pillToggleLabel = if (isPillManuallyHidden) "Show Pill" else "Hide Pill"
         val lastText = FlowStateBus.state.value.recentTranscripts.firstOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: app.flowPrefs.lastTranscript.takeIf { it.isNotBlank() }
-        val contentText = when {
-            isPillManuallyHidden -> "Pill hidden • Swipe away to quit"
-            lastText != null -> "Last: ${lastText.take(60)}"
-            autoListenOn -> "Auto Listen ON • Swipe away to quit"
-            else -> "Swipe away to quit WaveFlow"
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_waveflow)
-            .setContentTitle(
-                getString(
-                    if (listening) R.string.notification_pill_listening else R.string.notification_pill_title,
-                ),
-            )
-            .setContentText(contentText)
-            .setOngoing(false)
-            .setDeleteIntent(quitIntent)
-            .setContentIntent(openIntent)
-            .addAction(0, autoListenLabel, autoListenIntent)
-            .addAction(0, pillToggleLabel, togglePillIntent)
-            .addAction(0, "Copy Last", copyLastIntent)
-            .build()
+        return PillNotificationBuilder.build(
+            context = this,
+            listening = listening,
+            autoListenOn = app.flowPrefs.autoListenOnFocus,
+            isPillManuallyHidden = isPillManuallyHidden,
+            lastTranscript = lastText,
+        )
     }
 
     companion object {
         private const val TAG = "FloatingPillService"
         private const val FOCUS_LOST_STOP_DELAY_MS = 1_500L
         private const val AUTO_LISTEN_START_DELAY_MS = 180L
-        private const val CHANNEL_ID = "waveflow_pill_channel"
-        private const val NOTIFICATION_ID = 4201
 
         const val ACTION_START = "com.waveflow.app.action.START"
         const val ACTION_STOP = "com.waveflow.app.action.STOP"
