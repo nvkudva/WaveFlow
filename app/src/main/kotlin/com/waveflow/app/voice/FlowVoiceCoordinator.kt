@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
  *  2. Local Parakeet TDT 0.6B ([VoiceSessionController]) — 100% offline ASR
  *
  * Streams live partials and commits straight into [FieldBridge.activeTarget] via
- * [LiveStreamBuffer], applies WaveKey's [TranscriptCleaner] + optional local Qwen 3
+ * [LiveStreamBuffer], applies [TranscriptCleaner] + optional local Qwen 3
  * LLM refinement, and notifies [onUtteranceCommitted] so continuous AI Fix can run.
  */
 class FlowVoiceCoordinator(

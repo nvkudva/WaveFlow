@@ -215,11 +215,6 @@ class FloatingPillService : Service() {
                 voiceCoordinator.toggleListening()
             }
 
-            ACTION_TOGGLE_AI_FIX -> {
-                triggerHaptic(strong = false)
-                aiFixController.onAiFixPressed()
-            }
-
             ACTION_TOGGLE_AUTO_LISTEN -> {
                 toggleAutoListen()
             }
@@ -235,13 +230,17 @@ class FloatingPillService : Service() {
             }
 
             ACTION_SIMULATE_PARTIAL -> {
-                val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
-                if (text.isNotEmpty()) voiceCoordinator.injectSimulatedPartial(text)
+                if (com.waveflow.app.BuildConfig.DEBUG) {
+                    val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+                    if (text.isNotEmpty()) voiceCoordinator.injectSimulatedPartial(text)
+                }
             }
 
             ACTION_SIMULATE_FINAL -> {
-                val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
-                if (text.isNotEmpty()) voiceCoordinator.injectSimulatedFinal(text)
+                if (com.waveflow.app.BuildConfig.DEBUG) {
+                    val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+                    if (text.isNotEmpty()) voiceCoordinator.injectSimulatedFinal(text)
+                }
             }
 
             else -> {
@@ -671,7 +670,6 @@ class FloatingPillService : Service() {
         const val ACTION_STOP = "com.waveflow.app.action.STOP"
         const val ACTION_QUIT_APP = "com.waveflow.app.action.QUIT_APP"
         const val ACTION_TOGGLE_MIC = "com.waveflow.app.action.TOGGLE_MIC"
-        const val ACTION_TOGGLE_AI_FIX = "com.waveflow.app.action.TOGGLE_AI_FIX"
         const val ACTION_TOGGLE_AUTO_LISTEN = "com.waveflow.app.action.TOGGLE_AUTO_LISTEN"
         const val ACTION_TOGGLE_PILL_VISIBILITY = "com.waveflow.app.action.TOGGLE_PILL_VISIBILITY"
         const val ACTION_COPY_LAST = "com.waveflow.app.action.COPY_LAST"

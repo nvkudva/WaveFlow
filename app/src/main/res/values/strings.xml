@@ -6,5 +6,4 @@
     <string name="notification_channel_pill">WaveFlow Floating Pill</string>
     <string name="notification_pill_title">WaveFlow is ready</string>
     <string name="notification_pill_listening">Listening continuously…</string>
-    <string name="notification_pill_text">Tap the floating mic anywhere to dictate.</string>
 </resources>

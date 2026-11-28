@@ -31,13 +31,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Continuous AI Correction controller (ported & adapted from WaveKey's AiFixController).
+ * Continuous AI Correction controller.
  *
- * The AI Fix button is a switch:
- *  - Tap once: turns ON, immediately runs deterministic rules + local Qwen 3 0.6B
- *    on the focused field, and stays armed to automatically polish every new word
- *    or dictated sentence as it lands.
- *  - Tap again: turns OFF and offers one-tap Undo for the last rewrite.
+ * When enabled, automatically polishes dictated utterances with deterministic rules
+ * and optional local Qwen 3 0.6B refinement.
  */
 class ContinuousAiFixController(
     private val context: Context,
@@ -84,14 +81,6 @@ class ContinuousAiFixController(
             startAutoFix()
         } else {
             stopAutoFix()
-        }
-    }
-
-    fun onAiFixPressed() {
-        when {
-            autoFixEnabled -> stopAutoFix()
-            undoSnapshot != null -> performUndo()
-            else -> startAutoFix()
         }
     }
 
