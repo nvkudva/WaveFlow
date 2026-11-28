@@ -201,7 +201,7 @@ object ModelCatalog {
             ModelFileSpec(
                 relativePath = "nemo_en_speakerverification_speakernet.onnx",
                 url = "$SHERPA_SPEAKER_BASE/nemo_en_speakerverification_speakernet.onnx",
-                sha256 = "",
+                sha256 = "d204dc8aac0014b8543f05fc8e310510c7022bc65b6452c203ec205ef7a66b23",
                 sizeBytes = 23_411_863L,
                 archive = false,
             ),
