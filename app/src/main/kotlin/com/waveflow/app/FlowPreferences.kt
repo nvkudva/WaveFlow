@@ -170,6 +170,10 @@ class FlowPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(KEY_PILL_RIGHT_EDGE, true)
         set(value) = prefs.edit().putBoolean(KEY_PILL_RIGHT_EDGE, value).apply()
 
+    var pillUserStopped: Boolean
+        get() = prefs.getBoolean(KEY_PILL_USER_STOPPED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PILL_USER_STOPPED, value).apply()
+
     companion object {
         private const val KEY_SPEECH_BACKEND = "flow_speech_backend"
         private const val KEY_CONTINUOUS_LISTENING = "flow_continuous_listening"
@@ -187,5 +191,6 @@ class FlowPreferences(private val prefs: SharedPreferences) {
         private const val KEY_HAPTICS = "flow_haptics"
         private const val KEY_PILL_Y_FRACTION = "flow_pill_y_fraction"
         private const val KEY_PILL_RIGHT_EDGE = "flow_pill_right_edge"
+        private const val KEY_PILL_USER_STOPPED = "flow_pill_user_stopped"
     }
 }

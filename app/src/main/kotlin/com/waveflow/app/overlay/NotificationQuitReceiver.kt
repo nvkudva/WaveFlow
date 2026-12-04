@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import com.waveflow.app.FlowStateBus
+import com.waveflow.app.WaveFlowApp
 
 /**
  * Handles swipe-to-dismiss on the persistent WaveFlow notification.
@@ -15,6 +16,7 @@ import com.waveflow.app.FlowStateBus
 class NotificationQuitReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val appContext = context.applicationContext
+        (appContext as? WaveFlowApp)?.flowPrefs?.pillUserStopped = true
         FlowStateBus.requestQuit()
         appContext.stopService(Intent(appContext, FloatingPillService::class.java))
         val mgr = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

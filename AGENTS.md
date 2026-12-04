@@ -30,3 +30,4 @@ Android floating voice-dictation and continuous AI text-correction app (Wispr Fl
 - `LiveStreamBuffer` verifies committed text matches before replacing on late LLM refinement so user edits after a commit are never clobbered.
 - Every coroutine scope in services/controllers carries a `CoroutineExceptionHandler`.
 - `FloatingPillService` declares `foregroundServiceType="microphone|specialUse"` for Android 14+/15 compatibility.
+- `FloatingPillService` detaches its `TYPE_APPLICATION_OVERLAY` window (`windowManager.removeView`) whenever hidden or when a protected system screen (Settings, SystemUI, PermissionController, PackageInstaller) is active so Android tapjacking protection never blocks Developer options, Wireless debugging, or permission dialogs; `WaveFlowAccessibilityService` also respects `FlowPreferences.pillUserStopped` so stopping/quitting WaveFlow is never undone on the next field focus.

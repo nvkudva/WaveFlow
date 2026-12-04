@@ -34,6 +34,34 @@ interface FieldObserver {
     fun onUserEdited(snapshot: FieldSnapshot)
     fun onSelectionChanged(snapshot: FieldSnapshot) {}
     fun onEditableFocusChanged(hasEditableFocus: Boolean) {}
+    fun onProtectedWindowChanged(isProtected: Boolean) {}
+}
+
+/**
+ * System packages whose toggles and security dialogs (Developer options,
+ * Wireless/USB debugging, Accessibility, Overlay, App permissions, Package installer)
+ * reject touches when any non-system TYPE_APPLICATION_OVERLAY window is attached.
+ */
+object ProtectedSystemPackages {
+    private val exactPackages = setOf(
+        "com.android.settings",
+        "com.samsung.android.settings",
+        "com.android.systemui",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller",
+        "com.android.vpndialogs",
+        "com.miui.securitycenter",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+    )
+
+    fun isProtected(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        return packageName in exactPackages
+    }
 }
 
 /**
@@ -53,6 +81,9 @@ object FieldBridge {
 
     @Volatile
     var isEditableFocused: Boolean = false
+
+    @Volatile
+    var isProtectedWindowActive: Boolean = false
 
     private val observers = CopyOnWriteArrayList<FieldObserver>()
 
@@ -78,6 +109,14 @@ object FieldBridge {
         isEditableFocused = hasEditableFocus
         for (observer in observers) {
             observer.onEditableFocusChanged(hasEditableFocus)
+        }
+    }
+
+    fun notifyProtectedWindowChanged(isProtected: Boolean) {
+        if (isProtectedWindowActive == isProtected) return
+        isProtectedWindowActive = isProtected
+        for (observer in observers) {
+            observer.onProtectedWindowChanged(isProtected)
         }
     }
 

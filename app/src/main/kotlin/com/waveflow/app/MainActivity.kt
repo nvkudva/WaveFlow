@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.lifecycleScope
 import com.waveflow.app.field.FieldBridge
+import com.waveflow.app.field.WaveFlowAccessibilityService
+import com.waveflow.app.overlay.FloatingPillService
 import com.waveflow.app.ui.WaveFlowScreen
 import com.waveflow.app.ui.WaveFlowTheme
 import kotlinx.coroutines.launch
@@ -43,10 +45,12 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     resumeTick = resumeTick.intValue,
                     onRequestMicPermission = {
+                        FloatingPillService.suppressForSettings(this)
                         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     onRequestNotifPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            FloatingPillService.suppressForSettings(this)
                             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
@@ -57,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        FloatingPillService.clearSettingsSuppression(this)
         resumeTick.intValue++
     }
 
@@ -65,6 +70,9 @@ class MainActivity : ComponentActivity() {
         // otherwise dictation in other apps (Google, WhatsApp, etc.) routes here instead
         // of WaveFlowAccessibilityService.
         FieldBridge.playgroundTarget = null
+        if (!WaveFlowAccessibilityService.isConnected) {
+            FieldBridge.notifyEditableFocusChanged(false)
+        }
         super.onPause()
     }
 }

@@ -69,6 +69,8 @@ class FloatingPillService : Service() {
     private var focusLostStopJob: kotlinx.coroutines.Job? = null
     private var autoListenStartJob: kotlinx.coroutines.Job? = null
     private var hasEditableFocus: Boolean = FieldBridge.isEditableFocused
+    private var isProtectedWindowActive: Boolean = FieldBridge.isProtectedWindowActive
+    private var isTemporarilySuppressed: Boolean = false
     private var isPillManuallyHidden: Boolean = false
     private var isQuitting: Boolean = false
     private var lastNotifiedListening: Boolean? = null
@@ -97,12 +99,13 @@ class FloatingPillService : Service() {
         override fun onEditableFocusChanged(hasEditableFocus: Boolean) {
             this@FloatingPillService.hasEditableFocus = hasEditableFocus
             if (hasEditableFocus) {
+                isTemporarilySuppressed = false
                 focusLostStopJob?.cancel()
                 focusLostStopJob = null
                 if (!voiceCoordinator.isActive && FlowStateBus.state.value.micState != MicUiState.IDLE) {
                     FlowStateBus.update { it.copy(micState = MicUiState.IDLE, amplitude = 0f) }
                 }
-                if (!isPillManuallyHidden && app.flowPrefs.autoListenOnFocus) {
+                if (!isPillManuallyHidden && !isProtectedWindowActive && app.flowPrefs.autoListenOnFocus) {
                     scheduleAutoListenStart()
                 }
             } else {
@@ -117,6 +120,15 @@ class FloatingPillService : Service() {
                         }
                     }
                 }
+            }
+            updatePillVisibility()
+        }
+
+        override fun onProtectedWindowChanged(isProtected: Boolean) {
+            isProtectedWindowActive = isProtected
+            if (isProtected) {
+                autoListenStartJob?.cancel()
+                autoListenStartJob = null
             }
             updatePillVisibility()
         }
@@ -154,7 +166,7 @@ class FloatingPillService : Service() {
             )
         }
 
-        attachPillIfPermitted()
+        updatePillVisibility()
 
         serviceScope.launch {
             FlowStateBus.state.collectLatest { snapshot ->
@@ -187,12 +199,14 @@ class FloatingPillService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                app.flowPrefs.pillUserStopped = true
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             ACTION_QUIT_APP -> {
                 isQuitting = true
+                app.flowPrefs.pillUserStopped = true
                 autoListenStartJob?.cancel()
                 focusLostStopJob?.cancel()
                 voiceCoordinator.cancelListening()
@@ -214,6 +228,8 @@ class FloatingPillService : Service() {
             }
 
             ACTION_TOGGLE_MIC -> {
+                app.flowPrefs.pillUserStopped = false
+                isTemporarilySuppressed = false
                 triggerHaptic(strong = true)
                 startForegroundSafe(listening = !voiceCoordinator.isActive)
                 voiceCoordinator.toggleListening()
@@ -233,6 +249,18 @@ class FloatingPillService : Service() {
                 updatePillVisibility()
             }
 
+            ACTION_SUPPRESS_FOR_SETTINGS -> {
+                isTemporarilySuppressed = true
+                autoListenStartJob?.cancel()
+                autoListenStartJob = null
+                updatePillVisibility()
+            }
+
+            ACTION_CLEAR_SETTINGS_SUPPRESSION -> {
+                isTemporarilySuppressed = false
+                updatePillVisibility()
+            }
+
             ACTION_SIMULATE_PARTIAL -> {
                 if (com.waveflow.app.BuildConfig.DEBUG) {
                     val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
@@ -248,8 +276,12 @@ class FloatingPillService : Service() {
             }
 
             else -> {
-                if (pillView == null) attachPillIfPermitted()
+                app.flowPrefs.pillUserStopped = false
+                isPillManuallyHidden = false
+                isTemporarilySuppressed = false
                 updatePillVisibility()
+                lastNotifiedPillHidden = false
+                updateNotification(FlowStateBus.state.value.micState == MicUiState.LISTENING)
             }
         }
         return START_STICKY
@@ -346,7 +378,7 @@ class FloatingPillService : Service() {
             }
             Toast.makeText(this, "Pill hidden — tap Show Pill in notification", Toast.LENGTH_SHORT).show()
         } else {
-            if (pillView == null) attachPillIfPermitted()
+            isTemporarilySuppressed = false
             Toast.makeText(this, "Pill shown", Toast.LENGTH_SHORT).show()
         }
         updatePillVisibility()
@@ -369,19 +401,31 @@ class FloatingPillService : Service() {
         Toast.makeText(this, "Copied last transcript", Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * Detaches the TYPE_APPLICATION_OVERLAY window whenever the pill is hidden or a
+     * protected system screen (Settings, Developer options, Wireless debugging,
+     * Permission dialogs) is active so Android's tapjacking protection never blocks taps.
+     */
     private fun updatePillVisibility() {
-        val view = pillView ?: return
-        val shouldHide = isPillManuallyHidden || (
+        val shouldHide = isQuitting ||
+            isPillManuallyHidden ||
+            isProtectedWindowActive ||
+            isTemporarilySuppressed || (
             app.flowPrefs.autoHidePillWhenIdle &&
                 !hasEditableFocus &&
                 !voiceCoordinator.isActive &&
                 FlowStateBus.state.value.aiFixState != AiFixUiState.RUNNING
             )
-        val targetVis = if (shouldHide) View.GONE else View.VISIBLE
-        if (view.visibility != targetVis) {
-            view.visibility = targetVis
+        if (shouldHide) {
+            detachPill()
+            return
         }
-        if (targetVis == View.VISIBLE) {
+        if (pillView == null) {
+            attachPillIfPermitted()
+        } else {
+            if (pillView?.visibility != View.VISIBLE) {
+                pillView?.visibility = View.VISIBLE
+            }
             repositionPillForCurrentDisplay()
         }
     }
@@ -519,13 +563,14 @@ class FloatingPillService : Service() {
             pillView = view
             pillParams = params
             view.render(FlowStateBus.state.value)
-            updatePillVisibility()
         }.onFailure { err ->
             Log.e(TAG, "Failed to attach floating pill", err)
         }
     }
 
     private fun detachPill() {
+        snapAnimator?.cancel()
+        snapAnimator = null
         val view = pillView ?: return
         pillView = null
         pillParams = null
@@ -626,17 +671,33 @@ class FloatingPillService : Service() {
         const val ACTION_COPY_LAST = "com.waveflow.app.action.COPY_LAST"
         const val ACTION_SYNC_SETTINGS = "com.waveflow.app.action.SYNC_SETTINGS"
         const val ACTION_REFRESH_VISIBILITY = "com.waveflow.app.action.REFRESH_VISIBILITY"
+        const val ACTION_SUPPRESS_FOR_SETTINGS = "com.waveflow.app.action.SUPPRESS_FOR_SETTINGS"
+        const val ACTION_CLEAR_SETTINGS_SUPPRESSION = "com.waveflow.app.action.CLEAR_SETTINGS_SUPPRESSION"
         const val ACTION_SIMULATE_PARTIAL = "com.waveflow.app.action.SIMULATE_PARTIAL"
         const val ACTION_SIMULATE_FINAL = "com.waveflow.app.action.SIMULATE_FINAL"
         const val EXTRA_TEXT = "extra_text"
 
         fun start(context: Context) {
+            (context.applicationContext as? WaveFlowApp)?.flowPrefs?.pillUserStopped = false
             val intent = Intent(context, FloatingPillService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
+            (context.applicationContext as? WaveFlowApp)?.flowPrefs?.pillUserStopped = true
             context.stopService(Intent(context, FloatingPillService::class.java))
+        }
+
+        fun suppressForSettings(context: Context) {
+            if (!FlowStateBus.state.value.isPillServiceRunning) return
+            val intent = Intent(context, FloatingPillService::class.java).setAction(ACTION_SUPPRESS_FOR_SETTINGS)
+            runCatching { context.startService(intent) }
+        }
+
+        fun clearSettingsSuppression(context: Context) {
+            if (!FlowStateBus.state.value.isPillServiceRunning) return
+            val intent = Intent(context, FloatingPillService::class.java).setAction(ACTION_CLEAR_SETTINGS_SUPPRESSION)
+            runCatching { context.startService(intent) }
         }
 
         fun sendAction(context: Context, action: String, text: String? = null) {

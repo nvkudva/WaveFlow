@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.waveflow.app.field.WaveFlowAccessibilityService
+import com.waveflow.app.overlay.FloatingPillService
 
 data class PermissionStatus(
     val hasMicrophone: Boolean = false,
@@ -56,6 +57,7 @@ object PermissionChecker {
     }
 
     fun openOverlaySettings(context: Context) {
+        FloatingPillService.suppressForSettings(context)
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${context.packageName}"),
@@ -64,6 +66,7 @@ object PermissionChecker {
     }
 
     fun openAccessibilitySettings(context: Context) {
+        FloatingPillService.suppressForSettings(context)
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)

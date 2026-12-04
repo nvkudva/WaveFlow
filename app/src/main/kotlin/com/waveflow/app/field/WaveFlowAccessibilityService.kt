@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.vboard.core.text.FieldKind
 import com.waveflow.app.FlowStateBus
+import com.waveflow.app.WaveFlowApp
 import com.waveflow.app.overlay.FloatingPillService
 
 /**
@@ -220,6 +221,11 @@ class WaveFlowAccessibilityService : AccessibilityService() {
         if (pkg == packageName && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return
         }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.className?.toString()?.contains("Toast", ignoreCase = true) == true
+        ) {
+            return
+        }
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
@@ -228,6 +234,15 @@ class WaveFlowAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             -> {
+                if (isProtectedWindowForeground(event, pkg)) {
+                    focusedNode = null
+                    lastFieldKey = ""
+                    FieldBridge.notifyProtectedWindowChanged(true)
+                    FieldBridge.notifyEditableFocusChanged(false)
+                    return
+                }
+                FieldBridge.notifyProtectedWindowChanged(false)
+
                 val node = findEditableFromEvent(event) ?: findFocusedEditable()
                 val imeVisible = isSoftKeyboardVisible()
                 if (node != null && node.isEditable && !node.isPassword) {
@@ -259,6 +274,7 @@ class WaveFlowAccessibilityService : AccessibilityService() {
             }
 
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (FieldBridge.isProtectedWindowActive || ProtectedSystemPackages.isProtected(pkg)) return
                 // Zero-CPU idle short-circuit: ignore text events when neither Mic nor AI Fix is active.
                 if (!FieldBridge.isProcessingActive) return
                 val node = findEditableFromEvent(event) ?: resolveEditableNode() ?: return
@@ -278,6 +294,7 @@ class WaveFlowAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isConnected = false
+        FieldBridge.notifyProtectedWindowChanged(false)
         if (FieldBridge.accessibilityTarget === target) {
             FieldBridge.accessibilityTarget = null
         }
@@ -285,11 +302,36 @@ class WaveFlowAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun isProtectedWindowForeground(event: AccessibilityEvent, eventPkg: String): Boolean {
+        if (ProtectedSystemPackages.isProtected(eventPkg)) return true
+        val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        if (ProtectedSystemPackages.isProtected(activeRootPkg)) return true
+
+        val interactive = runCatching { windows }.getOrNull().orEmpty()
+        var topAppLayer = Int.MIN_VALUE
+        var topAppPkg: String? = null
+        for (window in interactive) {
+            if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val rootPkg = window.root?.packageName?.toString() ?: continue
+            if (rootPkg == packageName) continue
+            if ((window.isActive || window.isFocused) && ProtectedSystemPackages.isProtected(rootPkg)) {
+                return true
+            }
+            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION && window.layer > topAppLayer) {
+                topAppLayer = window.layer
+                topAppPkg = rootPkg
+            }
+        }
+        return ProtectedSystemPackages.isProtected(topAppPkg)
+    }
+
     private fun isSoftKeyboardVisible(): Boolean =
         runCatching { windows }.getOrNull().orEmpty()
             .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
     private fun ensureFloatingMicShown() {
+        if (FieldBridge.isProtectedWindowActive) return
+        if ((application as? WaveFlowApp)?.flowPrefs?.pillUserStopped == true) return
         if (!Settings.canDrawOverlays(this)) return
         if (!FlowStateBus.state.value.isPillServiceRunning) {
             runCatching { FloatingPillService.start(this) }

@@ -18,3 +18,4 @@
 - [x] Add press-and-hold walkie-talkie push-to-talk gesture on the floating pill
 - [x] Fix Auto Fix post-stop interference, live-partial guard, field-switch cancel, and cursor preservation
 - [x] Upgrade persistent notification panel (Auto toggle, Show/Hide Pill without quitting, Copy Last transcript, swipe-away to quit with toast)
+- [x] Detach overlay window when hidden or in protected system UI (Settings, Developer options, Wireless debugging, permissions) and stop Accessibility from resurrecting user-stopped pill
