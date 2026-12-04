@@ -6,6 +6,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -110,7 +111,16 @@ object ModelDownloadService {
         allowMetered: Boolean,
         bundle: BundleProgress?,
     ) {
+        val canStartImmediately = allowMetered || Connectivity.current(context) == NetworkState.UNMETERED
+        if (canStartImmediately) {
+            ModelCatalog.byId(packId)?.let { pack ->
+                if (_states.value[packId] != PackState.Installed) {
+                    publish(packId, PackState.Downloading(0L, pack.totalBytes))
+                }
+            }
+        }
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setInputData(
                 workDataOf(
                     ModelDownloadWorker.KEY_PACK_ID to packId,

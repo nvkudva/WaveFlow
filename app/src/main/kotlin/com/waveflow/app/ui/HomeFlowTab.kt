@@ -54,27 +54,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vboard.app.models.PrivateModeDownloads
 import com.vboard.core.text.FieldKind
 import com.waveflow.app.BuildConfig
 import com.waveflow.app.FlowUiSnapshot
 import com.waveflow.app.MicUiState
+import com.waveflow.app.WaveFlowApp
 import com.waveflow.app.field.FieldBridge
 import com.waveflow.app.field.FieldSnapshot
 import com.waveflow.app.field.FieldTarget
 import com.waveflow.app.overlay.FloatingPillService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun HomeFlowTab(
+    app: WaveFlowApp,
     flowState: FlowUiSnapshot,
     perms: PermissionStatus,
+    bundleUi: OfflineAiBundleUi,
     onRequestMicPermission: () -> Unit,
     onRequestNotifPermission: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var playgroundValue by remember { mutableStateOf(TextFieldValue("")) }
+    var showGestureTip by remember { mutableStateOf(!app.flowPrefs.gestureTipDismissed) }
     val allPermsReady = perms.hasMicrophone && perms.hasOverlay && perms.hasAccessibility && perms.hasNotifications
     var checklistExpanded by remember(allPermsReady) { mutableStateOf(!allPermsReady) }
 
@@ -106,6 +112,7 @@ internal fun HomeFlowTab(
         onDispose {
             if (FieldBridge.playgroundTarget === playgroundTarget) {
                 FieldBridge.playgroundTarget = null
+                FieldBridge.notifyEditableFocusChanged(false)
             }
         }
     }
@@ -141,6 +148,30 @@ internal fun HomeFlowTab(
                 label = if (flowState.isPillServiceRunning) "Pill Active" else "Pill Off",
             )
         }
+
+        OfflineAiBundleBanner(
+            bundleUi = bundleUi,
+            showWhenReady = false,
+            onRetry = { allowMetered ->
+                PrivateModeDownloads.start(
+                    context = context,
+                    installer = app.voiceRuntime.packInstaller,
+                    bundle = bundleUi.bundle,
+                    installedPackIds = bundleUi.installedIds,
+                    allowMetered = allowMetered,
+                )
+            },
+            onCancel = {
+                scope.launch(Dispatchers.IO) {
+                    PrivateModeDownloads.cancel(
+                        context = context,
+                        installer = app.voiceRuntime.packInstaller,
+                        bundle = bundleUi.bundle,
+                        installedPackIds = bundleUi.installedIds,
+                    )
+                }
+            },
+        )
 
         // Hero Floating Pill Control Card
         Card(
@@ -231,6 +262,15 @@ internal fun HomeFlowTab(
                     )
                 }
             }
+        }
+
+        if (showGestureTip) {
+            PillGesturesCard(
+                onDismiss = {
+                    showGestureTip = false
+                    app.flowPrefs.gestureTipDismissed = true
+                },
+            )
         }
 
         // Collapsible Setup Checklist Card
@@ -375,6 +415,9 @@ internal fun HomeFlowTab(
                         .onFocusChanged { state ->
                             if (state.isFocused) {
                                 FieldBridge.playgroundTarget = playgroundTarget
+                                FieldBridge.notifyEditableFocusChanged(true)
+                            } else if (FieldBridge.playgroundTarget === playgroundTarget) {
+                                FieldBridge.notifyEditableFocusChanged(false)
                             }
                         },
                     placeholder = {

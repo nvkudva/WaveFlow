@@ -33,7 +33,35 @@ fun WaveFlowScreen(
     val context = LocalContext.current
     val flowState by FlowStateBus.state.collectAsState()
     val perms = remember(resumeTick) { PermissionChecker.check(context) }
+    val bundleUi = rememberOfflineAiBundleUi(app = app, refreshTick = resumeTick)
+    var showWizard by remember {
+        val needsSetup = !app.flowPrefs.onboardingCompleted && !perms.allCoreGranted
+        if (!needsSetup && !app.flowPrefs.onboardingCompleted) {
+            app.flowPrefs.onboardingCompleted = true
+        }
+        mutableIntStateOf(if (needsSetup) 1 else 0)
+    }
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    if (showWizard == 1) {
+        Scaffold(containerColor = WaveFlowColors.Background) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                SetupWizardScreen(
+                    app = app,
+                    perms = perms,
+                    bundleUi = bundleUi,
+                    onRequestMicPermission = onRequestMicPermission,
+                    onRequestNotifPermission = onRequestNotifPermission,
+                    onFinish = { showWizard = 0 },
+                )
+            }
+        }
+        return
+    }
 
     val navItemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = WaveFlowColors.PrimaryBright,
@@ -71,13 +99,15 @@ fun WaveFlowScreen(
         ) {
             if (selectedTab == 0) {
                 HomeFlowTab(
+                    app = app,
                     flowState = flowState,
                     perms = perms,
+                    bundleUi = bundleUi,
                     onRequestMicPermission = onRequestMicPermission,
                     onRequestNotifPermission = onRequestNotifPermission,
                 )
             } else {
-                ModelsAndSettingsTab(app = app)
+                ModelsAndSettingsTab(app = app, bundleUi = bundleUi)
             }
         }
     }

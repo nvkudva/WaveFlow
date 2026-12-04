@@ -57,11 +57,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vboard.app.models.ModelDownloadService
+import com.vboard.app.models.PrivateModeDownloads
 import com.vboard.app.voice.SpeakerIsolationMode
+import com.vboard.app.voice.VoiceEngines
+import com.vboard.core.model.ByteSize
 import com.vboard.core.model.ModelCatalog
 import com.vboard.core.model.ModelKind
 import com.vboard.core.model.ModelPack
 import com.vboard.core.model.PackState
+import com.vboard.core.model.PrivateModeState
 import com.waveflow.app.FlowStateBus
 import com.waveflow.app.SpeechBackend
 import com.waveflow.app.WaveFlowApp
@@ -72,11 +76,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
+internal fun ModelsAndSettingsTab(
+    app: WaveFlowApp,
+    bundleUi: OfflineAiBundleUi,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val flowPrefs = app.flowPrefs
-    val downloadStates by ModelDownloadService.states.collectAsState()
+    var packRefreshTick by remember { mutableIntStateOf(0) }
+    val liveBundleUi = rememberOfflineAiBundleUi(app = app, refreshTick = packRefreshTick)
+    val effectiveBundle = if (packRefreshTick > 0) liveBundleUi else bundleUi
 
     var selectedBackend by remember { mutableStateOf(flowPrefs.speechBackend) }
     var isolationMode by remember { mutableStateOf(flowPrefs.speakerIsolationMode) }
@@ -101,7 +110,6 @@ internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
     var newWordInput by remember { mutableStateOf("") }
     var snippets by remember { mutableStateOf(flowPrefs.voiceSnippets) }
     var newSnippetInput by remember { mutableStateOf("") }
-    var packRefreshTick by remember { mutableIntStateOf(0) }
 
     var pendingDeletePack by remember { mutableStateOf<ModelPack?>(null) }
     var confirmClearVoiceprint by remember { mutableStateOf(false) }
@@ -115,7 +123,12 @@ internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
             onConfirm = {
                 pendingDeletePack = null
                 scope.launch {
-                    app.voiceRuntime.packInstaller.delete(pack)
+                    withContext(Dispatchers.IO) {
+                        app.voiceRuntime.packInstaller.requestDiscard(pack)
+                        ModelDownloadService.cancel(context, pack.id)
+                        app.voiceRuntime.packInstaller.delete(pack)
+                        VoiceEngines.releaseAll()
+                    }
                     ModelDownloadService.publishRemoved(pack.id)
                     packRefreshTick++
                 }
@@ -244,16 +257,74 @@ internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
                     fontWeight = FontWeight.SemiBold,
                     color = WaveFlowColors.TextPrimary,
                 )
+                OfflineAiBundleBanner(
+                    bundleUi = effectiveBundle,
+                    showWhenReady = false,
+                    onRetry = { allowMetered ->
+                        PrivateModeDownloads.start(
+                            context = context,
+                            installer = app.voiceRuntime.packInstaller,
+                            bundle = effectiveBundle.bundle,
+                            installedPackIds = effectiveBundle.installedIds,
+                            allowMetered = allowMetered,
+                        )
+                    },
+                    onCancel = {
+                        scope.launch(Dispatchers.IO) {
+                            PrivateModeDownloads.cancel(
+                                context = context,
+                                installer = app.voiceRuntime.packInstaller,
+                                bundle = effectiveBundle.bundle,
+                                installedPackIds = effectiveBundle.installedIds,
+                            )
+                        }
+                    },
+                )
+                val showBundleButton = effectiveBundle.state is PrivateModeState.Off ||
+                    effectiveBundle.state is PrivateModeState.PartlyOn
+                if (showBundleButton) {
+                    val missingBytes = effectiveBundle.bundle.downloadBytes(effectiveBundle.installedIds)
+                    Button(
+                        onClick = {
+                            PrivateModeDownloads.start(
+                                context = context,
+                                installer = app.voiceRuntime.packInstaller,
+                                bundle = effectiveBundle.bundle,
+                                installedPackIds = effectiveBundle.installedIds,
+                                allowMetered = true,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Download Offline AI Bundle (${ByteSize.format(missingBytes)})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaveFlowColors.TextPrimary,
+                        )
+                    }
+                }
                 ModelCatalog.packs.forEachIndexed { idx, pack ->
                     if (idx > 0) HorizontalDivider(color = WaveFlowColors.Border)
-                    val diskState = remember(pack.id, downloadStates[pack.id], packRefreshTick) {
-                        downloadStates[pack.id] ?: app.voiceRuntime.packInstaller.stateOf(pack)
-                    }
+                    val diskState = effectiveBundle.packStates[pack.id] ?: PackState.NotInstalled
                     ModelPackRow(
                         pack = pack,
                         state = diskState,
-                        onDownload = { ModelDownloadService.startAllowingMetered(context, pack.id) },
-                        onCancel = { ModelDownloadService.cancel(context, pack.id) },
+                        onDownload = {
+                            app.voiceRuntime.packInstaller.clearDiscardRequest(pack)
+                            ModelDownloadService.startAllowingMetered(context, pack.id)
+                        },
+                        onCancel = {
+                            scope.launch(Dispatchers.IO) {
+                                app.voiceRuntime.packInstaller.requestDiscard(pack)
+                                ModelDownloadService.cancel(context, pack.id)
+                                app.voiceRuntime.packInstaller.discardPartial(pack)
+                            }
+                        },
                         onDelete = { pendingDeletePack = pack },
                     )
                 }
@@ -262,9 +333,7 @@ internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
 
         // Speaker & Noise Isolation
         val speakerPack = remember { ModelCatalog.byKind(ModelKind.SPEAKER_ID).firstOrNull() }
-        val speakerPackState = remember(speakerPack?.id, downloadStates[speakerPack?.id], packRefreshTick) {
-            speakerPack?.let { downloadStates[it.id] ?: app.voiceRuntime.packInstaller.stateOf(it) }
-        }
+        val speakerPackState = speakerPack?.let { effectiveBundle.packStates[it.id] ?: PackState.NotInstalled }
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
@@ -336,7 +405,10 @@ internal fun ModelsAndSettingsTab(app: WaveFlowApp) {
                         color = WaveFlowColors.TextSecondary,
                     )
                     Button(
-                        onClick = { ModelDownloadService.startAllowingMetered(context, speakerPack.id) },
+                        onClick = {
+                            app.voiceRuntime.packInstaller.clearDiscardRequest(speakerPack)
+                            ModelDownloadService.startAllowingMetered(context, speakerPack.id)
+                        },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
                     ) {

@@ -1,5 +1,6 @@
 package com.waveflow.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -219,6 +223,81 @@ internal fun StatusPillBadge(active: Boolean, label: String) {
                 .background(color),
         )
         Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = color)
+    }
+}
+
+@Composable
+internal fun PillGesturesCard(
+    onDismiss: (() -> Unit)? = null,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+        border = BorderStroke(1.dp, WaveFlowColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Pill gestures",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                if (onDismiss != null) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss tip",
+                            tint = WaveFlowColors.TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            GestureHintRow(badge = "Tap", detail = "Start or stop continuous dictation")
+            GestureHintRow(badge = "Hold", detail = "Walkie-talkie mode — release to send")
+            GestureHintRow(badge = "2× Tap", detail = "Toggle Auto Listen on field focus")
+        }
+    }
+}
+
+@Composable
+private fun GestureHintRow(badge: String, detail: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(min = 62.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(WaveFlowColors.Primary.copy(alpha = 0.16f))
+                .border(1.dp, WaveFlowColors.Primary.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = badge,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WaveFlowColors.PrimaryBright,
+            )
+        }
+        Text(
+            text = detail,
+            fontSize = 13.sp,
+            color = WaveFlowColors.TextSecondary,
+        )
     }
 }
 
