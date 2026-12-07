@@ -117,6 +117,10 @@ class FlowPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(KEY_HAPTICS, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
 
+    var muteAudioFeedback: Boolean
+        get() = prefs.getBoolean(KEY_MUTE_AUDIO_FEEDBACK, true)
+        set(value) = prefs.edit().putBoolean(KEY_MUTE_AUDIO_FEEDBACK, value).apply()
+
     fun formatOptions(): FormatOptions = FormatOptions(
         smartListsAndParagraphs = smartListsAndParagraphs,
         appAwareFormatting = appAwareFormatting,
@@ -197,6 +201,7 @@ class FlowPreferences(private val prefs: SharedPreferences) {
         private const val KEY_VOICEPRINT_LOCK = "flow_voiceprint_lock"
         private const val KEY_LAST_TRANSCRIPT = "flow_last_transcript"
         private const val KEY_HAPTICS = "flow_haptics"
+        private const val KEY_MUTE_AUDIO_FEEDBACK = "flow_mute_audio_feedback"
         private const val KEY_PILL_Y_FRACTION = "flow_pill_y_fraction"
         private const val KEY_PILL_RIGHT_EDGE = "flow_pill_right_edge"
         private const val KEY_PILL_USER_STOPPED = "flow_pill_user_stopped"

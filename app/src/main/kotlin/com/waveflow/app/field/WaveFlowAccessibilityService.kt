@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +36,9 @@ class WaveFlowAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastFieldKey: String = ""
+
+    @Volatile
+    private var wasImeVisible: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -237,16 +241,36 @@ class WaveFlowAccessibilityService : AccessibilityService() {
                 if (isProtectedWindowForeground(event, pkg)) {
                     focusedNode = null
                     lastFieldKey = ""
+                    wasImeVisible = false
+                    FieldBridge.notifyFieldLayoutChanged(null, 0)
                     FieldBridge.notifyProtectedWindowChanged(true)
                     FieldBridge.notifyEditableFocusChanged(false)
                     return
                 }
                 FieldBridge.notifyProtectedWindowChanged(false)
 
-                val node = findEditableFromEvent(event) ?: findFocusedEditable()
-                val imeVisible = isSoftKeyboardVisible()
+                val imeTop = softKeyboardTopPx()
+                val imeVisible = imeTop > 0
+                val imeJustClosed = wasImeVisible && !imeVisible
+                wasImeVisible = imeVisible
+
+                // Pressing Back to dismiss the keyboard often leaves FOCUS_INPUT on the EditText.
+                // Treat keyboard dismissal as leaving active input so the pill auto-hides cleanly.
+                if (imeJustClosed && event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                    focusedNode = null
+                    FieldBridge.notifyFieldLayoutChanged(null, 0)
+                    FieldBridge.notifyEditableFocusChanged(false)
+                    return
+                }
+
+                // Only trust a direct editable event source when the soft keyboard is closed.
+                // Scanning findFocusedEditable() while the keyboard is hidden resurrects the pill
+                // for stale FOCUS_INPUT left behind after pressing Back or tapping non-editable UI.
+                val directEditable = findEditableFromEvent(event)
+                val node = directEditable ?: if (imeVisible) findFocusedEditable() else null
                 if (node != null && node.isEditable && !node.isPassword) {
                     focusedNode = node
+                    FieldBridge.notifyFieldLayoutChanged(boundsOf(node), imeTop)
                     val snap = snapshotOf(node)
                     val key = "${snap.packageName}:${snap.fieldId}"
                     if (key != lastFieldKey) {
@@ -264,11 +288,12 @@ class WaveFlowAccessibilityService : AccessibilityService() {
                     ensureFloatingMicShown()
                 } else if (imeVisible) {
                     // Keyboard is open even if a custom WebView didn't expose isEditable yet.
+                    FieldBridge.notifyFieldLayoutChanged(null, imeTop)
                     FieldBridge.notifyEditableFocusChanged(true)
                     ensureFloatingMicShown()
-                } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                    event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-                ) {
+                } else {
+                    focusedNode = null
+                    FieldBridge.notifyFieldLayoutChanged(null, 0)
                     FieldBridge.notifyEditableFocusChanged(false)
                 }
             }
@@ -325,9 +350,26 @@ class WaveFlowAccessibilityService : AccessibilityService() {
         return ProtectedSystemPackages.isProtected(topAppPkg)
     }
 
-    private fun isSoftKeyboardVisible(): Boolean =
-        runCatching { windows }.getOrNull().orEmpty()
-            .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    private fun softKeyboardTopPx(): Int {
+        val minImeHeightPx = (80f * resources.displayMetrics.density).toInt()
+        val imeWindows = runCatching { windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        for (imeWindow in imeWindows) {
+            val rect = Rect()
+            imeWindow.getBoundsInScreen(rect)
+            // Ignore zero-height or off-screen placeholder IME windows kept alive by OEM keyboards.
+            if (rect.height() >= minImeHeightPx && rect.top > 0) {
+                return rect.top
+            }
+        }
+        return 0
+    }
+
+    private fun boundsOf(node: AccessibilityNodeInfo): ScreenBounds? {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        return ScreenBounds(rect.left, rect.top, rect.right, rect.bottom).takeIf { it.isValid }
+    }
 
     private fun ensureFloatingMicShown() {
         if (FieldBridge.isProtectedWindowActive) return

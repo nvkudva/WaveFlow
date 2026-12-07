@@ -29,12 +29,22 @@ interface FieldTarget {
     fun performAction(action: FieldUiAction): Boolean = false
 }
 
+data class ScreenBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val isValid: Boolean get() = right > left && bottom > top
+}
+
 interface FieldObserver {
     fun onFieldChanged(snapshot: FieldSnapshot)
     fun onUserEdited(snapshot: FieldSnapshot)
     fun onSelectionChanged(snapshot: FieldSnapshot) {}
     fun onEditableFocusChanged(hasEditableFocus: Boolean) {}
     fun onProtectedWindowChanged(isProtected: Boolean) {}
+    fun onFieldLayoutChanged(bounds: ScreenBounds?, imeTopPx: Int) {}
 }
 
 /**
@@ -85,6 +95,12 @@ object FieldBridge {
     @Volatile
     var isProtectedWindowActive: Boolean = false
 
+    @Volatile
+    var focusedFieldBounds: ScreenBounds? = null
+
+    @Volatile
+    var imeTopPx: Int = 0
+
     private val observers = CopyOnWriteArrayList<FieldObserver>()
 
     fun activeTarget(): FieldTarget? = playgroundTarget ?: accessibilityTarget
@@ -117,6 +133,15 @@ object FieldBridge {
         isProtectedWindowActive = isProtected
         for (observer in observers) {
             observer.onProtectedWindowChanged(isProtected)
+        }
+    }
+
+    fun notifyFieldLayoutChanged(bounds: ScreenBounds?, imeTopPx: Int) {
+        if (focusedFieldBounds == bounds && this.imeTopPx == imeTopPx) return
+        focusedFieldBounds = bounds
+        this.imeTopPx = imeTopPx
+        for (observer in observers) {
+            observer.onFieldLayoutChanged(bounds, imeTopPx)
         }
     }
 

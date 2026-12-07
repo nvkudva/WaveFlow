@@ -3,6 +3,7 @@ package com.waveflow.app
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +57,17 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val app = application as WaveFlowApp
+        if (app.flowPrefs.onboardingCompleted &&
+            Settings.canDrawOverlays(this) &&
+            !FlowStateBus.state.value.isPillServiceRunning
+        ) {
+            FloatingPillService.start(this)
         }
     }
 

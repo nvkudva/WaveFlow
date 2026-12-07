@@ -302,6 +302,60 @@ private fun GestureHintRow(badge: String, detail: String) {
 }
 
 @Composable
+internal fun AccessibilityGuideDialog(
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WaveFlowColors.Surface,
+        titleContentColor = WaveFlowColors.TextPrimary,
+        textContentColor = WaveFlowColors.TextSecondary,
+        title = { Text("Enable Accessibility", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Android requires two quick taps inside Settings:",
+                    fontSize = 13.sp,
+                    color = WaveFlowColors.TextSecondary,
+                )
+                Text(
+                    text = "1. Tap Installed apps (or Downloaded apps)\n2. Select WaveFlow and turn it On",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = WaveFlowColors.TextPrimary,
+                )
+                TextButton(
+                    onClick = onOpenAppInfo,
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Text(
+                        text = "Grayed out? Open App Info → ⋮ → Allow restricted settings",
+                        fontSize = 12.sp,
+                        color = WaveFlowColors.PrimaryBright,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenAccessibilitySettings,
+                colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Open Settings", color = WaveFlowColors.TextPrimary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = WaveFlowColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
 internal fun ConfirmActionDialog(
     title: String,
     message: String,

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -491,68 +492,75 @@ internal fun SetupWizardScreen(
         )
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WaveFlowColors.Background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+            .background(WaveFlowColors.Background),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        WizardStepHeader(currentStep = step)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            WizardStepHeader(currentStep = step)
 
-        if (step > 0) {
-            OfflineAiBundleBanner(
-                bundleUi = bundleUi,
-                showWhenReady = true,
-                onRetry = startBundle,
-                onCancel = cancelBundle,
-            )
-        }
+            if (step > 0) {
+                OfflineAiBundleBanner(
+                    bundleUi = bundleUi,
+                    showWhenReady = true,
+                    onRetry = startBundle,
+                    onCancel = cancelBundle,
+                )
+            }
 
-        when (step) {
-            0 -> WizardModelStep(
-                context = context,
-                bundleUi = bundleUi,
-                onDownloadClick = {
-                    when (ModelDownloadService.networkState(context)) {
-                        NetworkState.METERED -> showMeteredDialog = true
-                        NetworkState.OFFLINE -> {
-                            startBundle(false)
-                            step = 1
+            when (step) {
+                0 -> WizardModelStep(
+                    context = context,
+                    bundleUi = bundleUi,
+                    onDownloadClick = {
+                        when (ModelDownloadService.networkState(context)) {
+                            NetworkState.METERED -> showMeteredDialog = true
+                            NetworkState.OFFLINE -> {
+                                startBundle(false)
+                                step = 1
+                            }
+                            NetworkState.UNMETERED -> {
+                                startBundle(false)
+                                step = 1
+                            }
                         }
-                        NetworkState.UNMETERED -> {
-                            startBundle(false)
-                            step = 1
+                    },
+                    onSkipClick = { step = 1 },
+                )
+
+                1 -> WizardPermissionsStep(
+                    context = context,
+                    perms = perms,
+                    onRequestMicPermission = onRequestMicPermission,
+                    onRequestNotifPermission = onRequestNotifPermission,
+                    onContinue = { step = 2 },
+                    onSkipSetup = {
+                        app.flowPrefs.onboardingCompleted = true
+                        onFinish()
+                    },
+                )
+
+                else -> WizardReadyStep(
+                    bundleUi = bundleUi,
+                    hasOverlay = perms.hasOverlay,
+                    onLaunchAndFinish = {
+                        if (perms.hasOverlay) {
+                            FloatingPillService.start(context)
                         }
-                    }
-                },
-                onSkipClick = { step = 1 },
-            )
-
-            1 -> WizardPermissionsStep(
-                context = context,
-                perms = perms,
-                onRequestMicPermission = onRequestMicPermission,
-                onRequestNotifPermission = onRequestNotifPermission,
-                onContinue = { step = 2 },
-                onSkipSetup = {
-                    app.flowPrefs.onboardingCompleted = true
-                    onFinish()
-                },
-            )
-
-            else -> WizardReadyStep(
-                bundleUi = bundleUi,
-                hasOverlay = perms.hasOverlay,
-                onLaunchAndFinish = {
-                    if (perms.hasOverlay) {
-                        FloatingPillService.start(context)
-                    }
-                    app.flowPrefs.onboardingCompleted = true
-                    onFinish()
-                },
-            )
+                        app.flowPrefs.onboardingCompleted = true
+                        onFinish()
+                    },
+                )
+            }
         }
     }
 }
@@ -742,6 +750,22 @@ private fun WizardPermissionsStep(
     onContinue: () -> Unit,
     onSkipSetup: () -> Unit,
 ) {
+    var showA11yGuide by remember { mutableStateOf(false) }
+
+    if (showA11yGuide) {
+        AccessibilityGuideDialog(
+            onOpenAccessibilitySettings = {
+                showA11yGuide = false
+                PermissionChecker.openAccessibilitySettings(context)
+            },
+            onOpenAppInfo = {
+                showA11yGuide = false
+                PermissionChecker.openAppInfoSettings(context)
+            },
+            onDismiss = { showA11yGuide = false },
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -798,7 +822,7 @@ private fun WizardPermissionsStep(
                     subtitle = "Streams text straight into any input field",
                     granted = perms.hasAccessibility,
                     actionLabel = "Enable",
-                    onClick = { PermissionChecker.openAccessibilitySettings(context) },
+                    onClick = { showA11yGuide = true },
                 )
             }
         }

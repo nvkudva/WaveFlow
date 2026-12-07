@@ -29,7 +29,11 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.vboard.app.models.ModelDownloadService
 import com.vboard.app.voice.VoiceEngines
+import com.vboard.core.model.ModelCatalog
+import com.vboard.core.model.PackState
+import com.vboard.core.model.PrivateMode
 import com.waveflow.app.AiFixUiState
 import com.waveflow.app.FlowStateBus
 import com.waveflow.app.MicUiState
@@ -37,6 +41,7 @@ import com.waveflow.app.WaveFlowApp
 import com.waveflow.app.field.FieldBridge
 import com.waveflow.app.field.FieldObserver
 import com.waveflow.app.field.FieldSnapshot
+import com.waveflow.app.field.ScreenBounds
 import com.waveflow.app.fix.ContinuousAiFixController
 import com.waveflow.app.voice.FlowVoiceCoordinator
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -70,13 +75,17 @@ class FloatingPillService : Service() {
     private var autoListenStartJob: kotlinx.coroutines.Job? = null
     private var hasEditableFocus: Boolean = FieldBridge.isEditableFocused
     private var isProtectedWindowActive: Boolean = FieldBridge.isProtectedWindowActive
+    private var focusedFieldBounds: ScreenBounds? = FieldBridge.focusedFieldBounds
+    private var imeTopPx: Int = FieldBridge.imeTopPx
     private var isTemporarilySuppressed: Boolean = false
     private var isPillManuallyHidden: Boolean = false
     private var isQuitting: Boolean = false
+    private var activeDownloadSummary: String? = null
     private var lastNotifiedListening: Boolean? = null
     private var lastNotifiedAutoListen: Boolean? = null
     private var lastNotifiedPillHidden: Boolean? = null
     private var lastNotifiedTranscript: String? = null
+    private var lastNotifiedDownloadSummary: String? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -132,6 +141,14 @@ class FloatingPillService : Service() {
             }
             updatePillVisibility()
         }
+
+        override fun onFieldLayoutChanged(bounds: ScreenBounds?, imeTopPx: Int) {
+            focusedFieldBounds = bounds
+            this@FloatingPillService.imeTopPx = imeTopPx
+            if (pillView != null) {
+                repositionPillForCurrentDisplay()
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -158,6 +175,7 @@ class FloatingPillService : Service() {
         registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
 
         ensureNotificationChannel()
+        ModelDownloadService.isHostForegroundServiceActive = true
         startForegroundSafe(listening = false)
         FlowStateBus.update {
             it.copy(
@@ -167,6 +185,19 @@ class FloatingPillService : Service() {
         }
 
         updatePillVisibility()
+
+        serviceScope.launch {
+            ModelDownloadService.states.collectLatest { packStates ->
+                if (isQuitting) return@collectLatest
+                val summary = formatDownloadSummary(packStates)
+                if (summary != activeDownloadSummary) {
+                    activeDownloadSummary = summary
+                    lastNotifiedDownloadSummary = summary
+                    val isListening = FlowStateBus.state.value.micState == MicUiState.LISTENING
+                    updateNotification(isListening)
+                }
+            }
+        }
 
         serviceScope.launch {
             FlowStateBus.state.collectLatest { snapshot ->
@@ -184,12 +215,14 @@ class FloatingPillService : Service() {
                 if (lastNotifiedListening != isListening ||
                     lastNotifiedAutoListen != snapshot.autoListenEnabled ||
                     lastNotifiedPillHidden != isPillManuallyHidden ||
-                    lastNotifiedTranscript != latestTranscript
+                    lastNotifiedTranscript != latestTranscript ||
+                    lastNotifiedDownloadSummary != activeDownloadSummary
                 ) {
                     lastNotifiedListening = isListening
                     lastNotifiedAutoListen = snapshot.autoListenEnabled
                     lastNotifiedPillHidden = isPillManuallyHidden
                     lastNotifiedTranscript = latestTranscript
+                    lastNotifiedDownloadSummary = activeDownloadSummary
                     updateNotification(isListening)
                 }
             }
@@ -301,6 +334,7 @@ class FloatingPillService : Service() {
 
     override fun onDestroy() {
         isQuitting = true
+        ModelDownloadService.isHostForegroundServiceActive = false
         autoListenStartJob?.cancel()
         focusLostStopJob?.cancel()
         runCatching { unregisterReceiver(screenOffReceiver) }
@@ -440,25 +474,54 @@ class FloatingPillService : Service() {
         }
     }
 
-    private fun repositionPillForCurrentDisplay() {
-        val view = pillView ?: return
-        val params = pillParams ?: return
+    private fun computePillPosition(pillW: Int, pillH: Int): Pair<Int, Int> {
         val (widthPx, heightPx) = currentDisplaySize()
-        if (widthPx <= 0 || heightPx <= 0) return
-
         val dm = resources.displayMetrics
         val marginPx = (12f * dm.density).toInt()
-        val pillW = if (view.width > 0) view.width else (58f * dm.density).toInt()
-        val pillH = if (view.height > 0) view.height else (58f * dm.density).toInt()
+        val gapPx = (12f * dm.density).toInt()
+        if (widthPx <= 0 || heightPx <= 0) return marginPx to (marginPx * 3)
 
         val targetX = if (app.flowPrefs.pillOnRightEdge) {
             (widthPx - pillW - marginPx).coerceAtLeast(marginPx)
         } else {
             marginPx
         }
-        val targetY = (heightPx * app.flowPrefs.pillYFraction - pillH / 2f)
+        val minY = marginPx * 3
+        val visibleBottom = if (imeTopPx > minY + pillH + gapPx) {
+            imeTopPx - gapPx
+        } else {
+            heightPx - marginPx * 4
+        }
+        val maxY = (visibleBottom - pillH).coerceAtLeast(minY)
+        var targetY = (heightPx * app.flowPrefs.pillYFraction - pillH / 2f)
             .toInt()
-            .coerceIn(marginPx * 3, (heightPx - pillH - marginPx * 4).coerceAtLeast(marginPx))
+            .coerceIn(minY, maxY)
+
+        // Avoid placing the pill on top of the currently focused text input field.
+        val field = focusedFieldBounds
+        if (field != null && field.isValid) {
+            val overlapsX = targetX < field.right + gapPx && (targetX + pillW) > field.left - gapPx
+            val overlapsY = targetY < field.bottom + gapPx && (targetY + pillH) > field.top - gapPx
+            if (overlapsX && overlapsY) {
+                val aboveY = field.top - pillH - gapPx
+                val belowY = field.bottom + gapPx
+                targetY = when {
+                    aboveY >= minY -> aboveY
+                    belowY <= maxY -> belowY
+                    else -> targetY
+                }.coerceIn(minY, maxY)
+            }
+        }
+        return targetX to targetY
+    }
+
+    private fun repositionPillForCurrentDisplay() {
+        val view = pillView ?: return
+        val params = pillParams ?: return
+        val dm = resources.displayMetrics
+        val pillW = if (view.width > 0) view.width else (58f * dm.density).toInt()
+        val pillH = if (view.height > 0) view.height else (58f * dm.density).toInt()
+        val (targetX, targetY) = computePillPosition(pillW, pillH)
 
         if (params.x != targetX || params.y != targetY) {
             snapAnimator?.cancel()
@@ -496,19 +559,9 @@ class FloatingPillService : Service() {
         if (pillView != null) return
 
         val dm = resources.displayMetrics
-        val (screenW, screenH) = currentDisplaySize()
-        val marginPx = (12f * dm.density).toInt()
         val pillWidthPx = (58f * dm.density).toInt()
         val pillHeightPx = (58f * dm.density).toInt()
-
-        val initialX = if (app.flowPrefs.pillOnRightEdge) {
-            (screenW - pillWidthPx - marginPx).coerceAtLeast(marginPx)
-        } else {
-            marginPx
-        }
-        val initialY = (screenH * app.flowPrefs.pillYFraction - pillHeightPx / 2f)
-            .toInt()
-            .coerceIn(marginPx * 3, (screenH - pillHeightPx - marginPx * 4).coerceAtLeast(marginPx))
+        val (initialX, initialY) = computePillPosition(pillWidthPx, pillHeightPx)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -644,6 +697,20 @@ class FloatingPillService : Service() {
         mgr.notify(PillNotificationBuilder.NOTIFICATION_ID, buildNotification(listening))
     }
 
+    private fun formatDownloadSummary(packStates: Map<String, PackState>): String? {
+        val corePacks = ModelCatalog.packs
+        val anyDownloading = corePacks.any { packStates[it.id] is PackState.Downloading }
+        val anyVerifying = corePacks.any { packStates[it.id] == PackState.Verifying }
+        if (anyDownloading) {
+            val total = corePacks.sumOf { it.totalBytes }.coerceAtLeast(1L)
+            val done = PrivateMode.downloadedBytes(corePacks, packStates)
+            val pct = ((done.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+            return "Downloading Offline AI · $pct%"
+        }
+        if (anyVerifying) return "Unpacking Offline AI…"
+        return null
+    }
+
     private fun buildNotification(listening: Boolean): Notification {
         val lastText = FlowStateBus.state.value.recentTranscripts.firstOrNull()
             ?.takeIf { it.isNotBlank() }
@@ -654,6 +721,7 @@ class FloatingPillService : Service() {
             autoListenOn = app.flowPrefs.autoListenOnFocus,
             isPillManuallyHidden = isPillManuallyHidden,
             lastTranscript = lastText,
+            downloadSummary = activeDownloadSummary,
         )
     }
 

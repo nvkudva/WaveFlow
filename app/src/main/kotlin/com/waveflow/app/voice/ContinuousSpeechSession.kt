@@ -2,6 +2,7 @@ package com.waveflow.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,9 +39,12 @@ class ContinuousSpeechSession(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java)
     private var recognizer: SpeechRecognizer? = null
     private var restartRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
+    private var unmuteRunnable: Runnable? = null
+    private val mutedStreams = mutableSetOf<Int>()
 
     @Volatile
     var isRunning: Boolean = false
@@ -48,6 +52,7 @@ class ContinuousSpeechSession(
 
     private var continuous: Boolean = true
     private var isolationMode: SpeakerIsolationMode = SpeakerIsolationMode.BALANCED
+    private var muteAudioFeedback: Boolean = true
     private var stopping: Boolean = false
     private var usingOnDevice: Boolean = false
     private var consecutiveErrors: Int = 0
@@ -61,6 +66,7 @@ class ContinuousSpeechSession(
     fun start(
         continuous: Boolean = true,
         isolationMode: SpeakerIsolationMode = SpeakerIsolationMode.BALANCED,
+        muteAudioFeedback: Boolean = true,
     ) {
         if (isRunning) return
         if (!isAvailable()) {
@@ -70,6 +76,7 @@ class ContinuousSpeechSession(
         }
         this.continuous = continuous
         this.isolationMode = isolationMode
+        this.muteAudioFeedback = muteAudioFeedback
         this.isRunning = true
         this.stopping = false
         this.consecutiveErrors = 0
@@ -138,6 +145,7 @@ class ContinuousSpeechSession(
             Log.w(TAG, "SpeechRecognizer timed out waiting for onReadyForSpeech")
             releaseAndEnd()
         }
+        muteRecognizerBeepsIfEnabled()
         runCatching { rec.startListening(intent) }
             .onFailure { err ->
                 Log.w(TAG, "startListening failed", err)
@@ -186,6 +194,7 @@ class ContinuousSpeechSession(
     private fun releaseAndEnd() {
         cancelPendingRestart()
         cancelTimeout()
+        restoreMutedStreams()
         destroyRecognizerOnly()
         if (isRunning) {
             isRunning = false
@@ -193,9 +202,49 @@ class ContinuousSpeechSession(
         }
     }
 
+    private fun muteRecognizerBeepsIfEnabled() {
+        if (!muteAudioFeedback) return
+        val am = audioManager ?: return
+        if (am.isMusicActive) return
+        unmuteRunnable?.let { mainHandler.removeCallbacks(it) }
+        unmuteRunnable = null
+        val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_SYSTEM)
+        for (stream in streams) {
+            if (stream in mutedStreams) continue
+            runCatching {
+                if (!am.isStreamMute(stream)) {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    mutedStreams.add(stream)
+                }
+            }
+        }
+    }
+
+    private fun scheduleRestoreMutedStreams() {
+        if (mutedStreams.isEmpty()) return
+        unmuteRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable { restoreMutedStreams() }
+        unmuteRunnable = task
+        mainHandler.postDelayed(task, UNMUTE_DELAY_MS)
+    }
+
+    private fun restoreMutedStreams() {
+        unmuteRunnable?.let { mainHandler.removeCallbacks(it) }
+        unmuteRunnable = null
+        if (mutedStreams.isEmpty()) return
+        val am = audioManager
+        if (am != null) {
+            for (stream in mutedStreams) {
+                runCatching { am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) }
+            }
+        }
+        mutedStreams.clear()
+    }
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             cancelTimeout()
+            scheduleRestoreMutedStreams()
             consecutiveErrors = 0
             utterancePeakRmsDb = Float.NEGATIVE_INFINITY
             utteranceNearTicks = 0
@@ -322,6 +371,7 @@ class ContinuousSpeechSession(
         private const val RESTART_AFTER_SILENCE_MS = 200L
         private const val PREPARE_TIMEOUT_MS = 4_000L
         private const val FINALIZE_TIMEOUT_MS = 1_200L
+        private const val UNMUTE_DELAY_MS = 300L
         private const val AUTO_SLEEP_SILENCE_MS = 25_000L
         private const val MAX_SILENT_RETRIES = 60
         private const val BALANCED_MIN_PEAK_RMS_DB = 5.0f

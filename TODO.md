@@ -20,3 +20,4 @@
 - [x] Upgrade persistent notification panel (Auto toggle, Show/Hide Pill without quitting, Copy Last transcript, swipe-away to quit with toast)
 - [x] Detach overlay window when hidden or in protected system UI (Settings, Developer options, Wireless debugging, permissions) and stop Accessibility from resurrecting user-stopped pill
 - [x] Build 3-step first-run setup wizard with single Offline AI bundle progress bar and fix model download/minimize/cancel/delete flows
+- [x] Fix focus-lost/IME-close pill auto-hide, avoid focused input bounds, consolidate notifications into one, mute speech beeps by default, and add Accessibility guide dialog

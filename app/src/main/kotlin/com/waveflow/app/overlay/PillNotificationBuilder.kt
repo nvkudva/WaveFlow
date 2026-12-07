@@ -37,6 +37,7 @@ object PillNotificationBuilder {
         autoListenOn: Boolean,
         isPillManuallyHidden: Boolean,
         lastTranscript: String?,
+        downloadSummary: String? = null,
     ): Notification {
         val openIntent = PendingIntent.getActivity(
             context,
@@ -57,6 +58,7 @@ object PillNotificationBuilder {
         val autoListenLabel = if (autoListenOn) "Auto: ON" else "Auto: OFF"
         val pillToggleLabel = if (isPillManuallyHidden) "Show Pill" else "Hide Pill"
         val contentText = when {
+            downloadSummary != null -> downloadSummary
             isPillManuallyHidden -> "Pill hidden • Swipe away to quit"
             lastTranscript != null -> "Last: ${lastTranscript.take(60)}"
             autoListenOn -> "Auto Listen ON • Swipe away to quit"

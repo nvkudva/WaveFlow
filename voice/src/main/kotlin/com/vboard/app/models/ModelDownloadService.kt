@@ -49,6 +49,13 @@ object ModelDownloadService {
     private val _states = MutableStateFlow<Map<String, PackState>>(emptyMap())
     val states: StateFlow<Map<String, PackState>> = _states
 
+    /**
+     * True while the app's own persistent foreground service (e.g. FloatingPillService) is
+     * active and surfacing download progress in its single notification.
+     */
+    @Volatile
+    var isHostForegroundServiceActive: Boolean = false
+
     internal fun publish(packId: String, state: PackState) {
         _states.value = _states.value + (packId to state)
     }

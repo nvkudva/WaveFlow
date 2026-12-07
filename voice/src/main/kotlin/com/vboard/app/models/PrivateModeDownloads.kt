@@ -5,6 +5,8 @@ import android.content.Context
 import com.vboard.app.llm.DeviceAiProbe
 import com.vboard.app.llm.refinerAbiSupported
 import com.vboard.core.model.DeviceCapabilities
+import com.vboard.core.model.ModelCatalog
+import com.vboard.core.model.ModelKind
 import com.vboard.core.model.ModelPack
 import com.vboard.core.model.PackInstaller
 import com.vboard.core.model.PackState
@@ -76,6 +78,20 @@ object PrivateModeDownloads {
                 ModelDownloadService.start(context, pack.id, progress)
             }
         }
+        // Automatically bundle the tiny 23 MB SpeakerNet voiceprint model with Parakeet so
+        // users never have to manage a separate third download.
+        val speakerPack = ModelCatalog.speakerPack
+        if (bundle.speechPacks.isNotEmpty() &&
+            speakerPack.id !in installedPackIds &&
+            installer.stateOf(speakerPack) != PackState.Installed
+        ) {
+            installer.clearDiscardRequest(speakerPack)
+            if (allowMetered) {
+                ModelDownloadService.startAllowingMetered(context, speakerPack.id)
+            } else {
+                ModelDownloadService.start(context, speakerPack.id)
+            }
+        }
     }
 
     /**
@@ -97,9 +113,15 @@ object PrivateModeDownloads {
         // the other half: it is all that happens for a pack that was only ever queued, and a
         // running worker's own discard cleans up whatever it wrote after this.
         val missing = bundle.missingPacks(installedPackIds)
+        val speakerPack = ModelCatalog.speakerPack
+        val speakerMissing = speakerPack.id !in installedPackIds &&
+            installer.stateOf(speakerPack) != PackState.Installed
         missing.forEach { installer.requestDiscard(it) }
-        ModelDownloadService.cancel(context, bundle.packs.map { it.id })
+        if (speakerMissing) installer.requestDiscard(speakerPack)
+        val idsToCancel = bundle.packs.map { it.id } + if (speakerMissing) listOf(speakerPack.id) else emptyList()
+        ModelDownloadService.cancel(context, idsToCancel)
         missing.forEach { installer.discardPartial(it) }
+        if (speakerMissing) installer.discardPartial(speakerPack)
     }
 
     /** Removes exactly the bundle's packs and nothing else. */

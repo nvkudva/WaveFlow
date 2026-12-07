@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +43,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,7 +108,9 @@ internal fun ModelsAndSettingsTab(
     var voiceEditCommands by remember { mutableStateOf(flowPrefs.voiceEditCommandsEnabled) }
     var autoHidePill by remember { mutableStateOf(flowPrefs.autoHidePillWhenIdle) }
     var haptics by remember { mutableStateOf(flowPrefs.hapticsEnabled) }
-    var showAdvancedToggles by remember { mutableStateOf(false) }
+    var muteBeeps by remember { mutableStateOf(flowPrefs.muteAudioFeedback) }
+    var showIndividualModels by remember { mutableStateOf(false) }
+    var showCleanupDetails by remember { mutableStateOf(false) }
     var dictionary by remember { mutableStateOf(flowPrefs.personalDictionary) }
     var newWordInput by remember { mutableStateOf("") }
     var snippets by remember { mutableStateOf(flowPrefs.voiceSnippets) }
@@ -127,9 +132,18 @@ internal fun ModelsAndSettingsTab(
                         app.voiceRuntime.packInstaller.requestDiscard(pack)
                         ModelDownloadService.cancel(context, pack.id)
                         app.voiceRuntime.packInstaller.delete(pack)
+                        if (pack.kind == ModelKind.FINAL_ASR) {
+                            val speaker = ModelCatalog.speakerPack
+                            app.voiceRuntime.packInstaller.requestDiscard(speaker)
+                            ModelDownloadService.cancel(context, speaker.id)
+                            app.voiceRuntime.packInstaller.delete(speaker)
+                        }
                         VoiceEngines.releaseAll()
                     }
                     ModelDownloadService.publishRemoved(pack.id)
+                    if (pack.kind == ModelKind.FINAL_ASR) {
+                        ModelDownloadService.publishRemoved(ModelCatalog.speakerPack.id)
+                    }
                     packRefreshTick++
                 }
             },
@@ -165,21 +179,8 @@ internal fun ModelsAndSettingsTab(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "Models & Engine",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = WaveFlowColors.TextPrimary,
-        )
-
-        // Speech Recognition Engine Picker
+    val pillAndListeningCard: @Composable () -> Unit = {
+        // 1. Floating Pill & Listening (most-used daily controls up front)
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
@@ -189,14 +190,151 @@ internal fun ModelsAndSettingsTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Speech Recognition",
+                    text = "Floating Pill & Listening",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = WaveFlowColors.TextPrimary,
                 )
+                ToggleRow(
+                    title = "Auto-hide pill when idle",
+                    subtitle = "Show pill only while typing in an input field",
+                    checked = autoHidePill,
+                    onCheckedChange = {
+                        autoHidePill = it
+                        flowPrefs.autoHidePillWhenIdle = it
+                        if (FlowStateBus.state.value.isPillServiceRunning) {
+                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_REFRESH_VISIBILITY)
+                        }
+                    },
+                )
+                ToggleRow(
+                    title = "Auto Listen on focus",
+                    subtitle = "Start listening automatically on field focus or 2× tap",
+                    checked = autoListen,
+                    onCheckedChange = {
+                        autoListen = it
+                        flowPrefs.autoListenOnFocus = it
+                        if (FlowStateBus.state.value.isPillServiceRunning) {
+                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
+                        }
+                    },
+                )
+                ToggleRow(
+                    title = "Continuous listening",
+                    subtitle = "Stay listening across pauses until stopped",
+                    checked = continuousListening,
+                    onCheckedChange = {
+                        continuousListening = it
+                        flowPrefs.continuousListening = it
+                    },
+                )
+                ToggleRow(
+                    title = "Mute speech beeps",
+                    subtitle = "Silence system recognizer start/stop chimes",
+                    checked = muteBeeps,
+                    onCheckedChange = {
+                        muteBeeps = it
+                        flowPrefs.muteAudioFeedback = it
+                    },
+                )
+                ToggleRow(
+                    title = "Haptic feedback",
+                    subtitle = "Subtle vibration cue on mic start and stop",
+                    checked = haptics,
+                    onCheckedChange = {
+                        haptics = it
+                        flowPrefs.hapticsEnabled = it
+                    },
+                )
+            }
+        }
+    }
+
+    val offlineAiCard: @Composable () -> Unit = {
+        // 2. Offline AI & Speech Engine (unified bundle + optional per-model management)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
+            border = BorderStroke(1.dp, WaveFlowColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Offline AI & Speech Engine",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WaveFlowColors.TextPrimary,
+                    )
+                    if (effectiveBundle.state == PrivateModeState.On) {
+                        StatusPillBadge(active = true, label = "Offline Ready")
+                    }
+                }
+
+                OfflineAiBundleBanner(
+                    bundleUi = effectiveBundle,
+                    showWhenReady = false,
+                    onRetry = { allowMetered ->
+                        PrivateModeDownloads.start(
+                            context = context,
+                            installer = app.voiceRuntime.packInstaller,
+                            bundle = effectiveBundle.bundle,
+                            installedPackIds = effectiveBundle.installedIds,
+                            allowMetered = allowMetered,
+                        )
+                    },
+                    onCancel = {
+                        scope.launch(Dispatchers.IO) {
+                            PrivateModeDownloads.cancel(
+                                context = context,
+                                installer = app.voiceRuntime.packInstaller,
+                                bundle = effectiveBundle.bundle,
+                                installedPackIds = effectiveBundle.installedIds,
+                            )
+                        }
+                    },
+                )
+
+                val showBundleButton = effectiveBundle.state is PrivateModeState.Off ||
+                    effectiveBundle.state is PrivateModeState.PartlyOn
+                if (showBundleButton) {
+                    val missingBytes = effectiveBundle.bundle.downloadBytes(effectiveBundle.installedIds)
+                    Button(
+                        onClick = {
+                            PrivateModeDownloads.start(
+                                context = context,
+                                installer = app.voiceRuntime.packInstaller,
+                                bundle = effectiveBundle.bundle,
+                                installedPackIds = effectiveBundle.installedIds,
+                                allowMetered = true,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Download Offline AI (${ByteSize.format(missingBytes)})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaveFlowColors.TextPrimary,
+                        )
+                    }
+                }
+
                 SpeechBackend.entries.forEach { backend ->
                     Row(
                         modifier = Modifier
@@ -206,7 +344,7 @@ internal fun ModelsAndSettingsTab(
                                 selectedBackend = backend
                                 flowPrefs.speechBackend = backend
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -236,104 +374,75 @@ internal fun ModelsAndSettingsTab(
                         }
                     }
                 }
-            }
-        }
 
-        // On-Device Models
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
-            border = BorderStroke(1.dp, WaveFlowColors.Border),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Local On-Device Models",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WaveFlowColors.TextPrimary,
-                )
-                OfflineAiBundleBanner(
-                    bundleUi = effectiveBundle,
-                    showWhenReady = false,
-                    onRetry = { allowMetered ->
-                        PrivateModeDownloads.start(
-                            context = context,
-                            installer = app.voiceRuntime.packInstaller,
-                            bundle = effectiveBundle.bundle,
-                            installedPackIds = effectiveBundle.installedIds,
-                            allowMetered = allowMetered,
-                        )
-                    },
-                    onCancel = {
-                        scope.launch(Dispatchers.IO) {
-                            PrivateModeDownloads.cancel(
-                                context = context,
-                                installer = app.voiceRuntime.packInstaller,
-                                bundle = effectiveBundle.bundle,
-                                installedPackIds = effectiveBundle.installedIds,
-                            )
-                        }
-                    },
-                )
-                val showBundleButton = effectiveBundle.state is PrivateModeState.Off ||
-                    effectiveBundle.state is PrivateModeState.PartlyOn
-                if (showBundleButton) {
-                    val missingBytes = effectiveBundle.bundle.downloadBytes(effectiveBundle.installedIds)
-                    Button(
-                        onClick = {
-                            PrivateModeDownloads.start(
-                                context = context,
-                                installer = app.voiceRuntime.packInstaller,
-                                bundle = effectiveBundle.bundle,
-                                installedPackIds = effectiveBundle.installedIds,
-                                allowMetered = true,
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Download Offline AI Bundle (${ByteSize.format(missingBytes)})",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = WaveFlowColors.TextPrimary,
+                HorizontalDivider(color = WaveFlowColors.Border)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showIndividualModels = !showIndividualModels }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showIndividualModels) "Hide individual models" else "Manage individual models",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WaveFlowColors.Primary,
+                    )
+                    Icon(
+                        imageVector = if (showIndividualModels) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = WaveFlowColors.Primary,
+                    )
+                }
+
+                if (showIndividualModels) {
+                    ModelCatalog.packs.forEachIndexed { idx, pack ->
+                        if (idx > 0) HorizontalDivider(color = WaveFlowColors.Border)
+                        val diskState = effectiveBundle.packStates[pack.id] ?: PackState.NotInstalled
+                        ModelPackRow(
+                            pack = pack,
+                            state = diskState,
+                            onDownload = {
+                                app.voiceRuntime.packInstaller.clearDiscardRequest(pack)
+                                ModelDownloadService.startAllowingMetered(context, pack.id)
+                                if (pack.kind == ModelKind.FINAL_ASR &&
+                                    effectiveBundle.packStates[ModelCatalog.speakerPack.id] != PackState.Installed
+                                ) {
+                                    app.voiceRuntime.packInstaller.clearDiscardRequest(ModelCatalog.speakerPack)
+                                    ModelDownloadService.startAllowingMetered(context, ModelCatalog.speakerPack.id)
+                                }
+                            },
+                            onCancel = {
+                                scope.launch(Dispatchers.IO) {
+                                    app.voiceRuntime.packInstaller.requestDiscard(pack)
+                                    ModelDownloadService.cancel(context, pack.id)
+                                    app.voiceRuntime.packInstaller.discardPartial(pack)
+                                    if (pack.kind == ModelKind.FINAL_ASR) {
+                                        val speaker = ModelCatalog.speakerPack
+                                        app.voiceRuntime.packInstaller.requestDiscard(speaker)
+                                        ModelDownloadService.cancel(context, speaker.id)
+                                        app.voiceRuntime.packInstaller.discardPartial(speaker)
+                                    }
+                                }
+                            },
+                            onDelete = { pendingDeletePack = pack },
                         )
                     }
                 }
-                ModelCatalog.packs.forEachIndexed { idx, pack ->
-                    if (idx > 0) HorizontalDivider(color = WaveFlowColors.Border)
-                    val diskState = effectiveBundle.packStates[pack.id] ?: PackState.NotInstalled
-                    ModelPackRow(
-                        pack = pack,
-                        state = diskState,
-                        onDownload = {
-                            app.voiceRuntime.packInstaller.clearDiscardRequest(pack)
-                            ModelDownloadService.startAllowingMetered(context, pack.id)
-                        },
-                        onCancel = {
-                            scope.launch(Dispatchers.IO) {
-                                app.voiceRuntime.packInstaller.requestDiscard(pack)
-                                ModelDownloadService.cancel(context, pack.id)
-                                app.voiceRuntime.packInstaller.discardPartial(pack)
-                            }
-                        },
-                        onDelete = { pendingDeletePack = pack },
-                    )
-                }
             }
         }
+    }
 
-        // Speaker & Noise Isolation
-        val speakerPack = remember { ModelCatalog.byKind(ModelKind.SPEAKER_ID).firstOrNull() }
-        val speakerPackState = speakerPack?.let { effectiveBundle.packStates[it.id] ?: PackState.NotInstalled }
+    val cleanupAndIsolationCard: @Composable () -> Unit = {
+        // 3. AI Cleanup & Voice Isolation
+        val speakerPack = ModelCatalog.speakerPack
+        val speakerPackState = effectiveBundle.packStates[speakerPack.id] ?: PackState.NotInstalled
+        val parakeetInstalled = ModelCatalog.byKind(ModelKind.FINAL_ASR)
+            .any { effectiveBundle.packStates[it.id] == PackState.Installed }
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
@@ -346,15 +455,31 @@ internal fun ModelsAndSettingsTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Speaker & Noise Isolation",
+                    text = "AI Cleanup & Voice Isolation",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = WaveFlowColors.TextPrimary,
                 )
+                ToggleRow(
+                    title = "Auto AI Fix",
+                    subtitle = "Polish grammar, punctuation, and formatting automatically",
+                    checked = autoAiFix,
+                    onCheckedChange = {
+                        autoAiFix = it
+                        flowPrefs.autoAiFixEnabled = it
+                        if (FlowStateBus.state.value.isPillServiceRunning) {
+                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
+                        }
+                    },
+                )
+
+                HorizontalDivider(color = WaveFlowColors.Border)
+
                 Text(
-                    text = "Blocks distant voices with dual-mic beamforming and near-field gating.",
-                    fontSize = 12.sp,
-                    color = WaveFlowColors.TextSecondary,
+                    text = "Speaker & Noise Isolation",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WaveFlowColors.TextPrimary,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -388,34 +513,26 @@ internal fun ModelsAndSettingsTab(
                     color = WaveFlowColors.TextSecondary,
                 )
 
-                HorizontalDivider(color = WaveFlowColors.Border)
-
-                Text(
-                    text = "Personal Voiceprint (Local Parakeet)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WaveFlowColors.TextPrimary,
-                )
                 val speakerModelReady = speakerPackState == PackState.Installed &&
                     app.voiceRuntime.speakerModelPath() != null
-                if (!speakerModelReady && speakerPack != null) {
+                if (!speakerModelReady) {
+                    val statusCopy = when {
+                        speakerPackState is PackState.Downloading || speakerPackState == PackState.Verifying ->
+                            "Preparing voiceprint model with Offline Voice AI…"
+                        parakeetInstalled -> {
+                            LaunchedEffect(Unit) {
+                                app.voiceRuntime.packInstaller.clearDiscardRequest(speakerPack)
+                                ModelDownloadService.startAllowingMetered(context, speakerPack.id)
+                            }
+                            "Preparing voiceprint model with Offline Voice AI…"
+                        }
+                        else -> "Voiceprint lock unlocks automatically once Offline Voice AI is downloaded."
+                    }
                     Text(
-                        text = "Download the 23 MB SpeakerNet model to enroll your voice and reject other speakers.",
+                        text = statusCopy,
                         fontSize = 12.sp,
                         color = WaveFlowColors.TextSecondary,
                     )
-                    Button(
-                        onClick = {
-                            app.voiceRuntime.packInstaller.clearDiscardRequest(speakerPack)
-                            ModelDownloadService.startAllowingMetered(context, speakerPack.id)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = WaveFlowColors.Primary),
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Download Voiceprint AI (23 MB)", fontSize = 12.sp)
-                    }
                 } else {
                     if (voiceprintEnrolled) {
                         ToggleRow(
@@ -435,11 +552,7 @@ internal fun ModelsAndSettingsTab(
                         Button(
                             enabled = !isEnrollingVoice,
                             onClick = {
-                                val modelPath = app.voiceRuntime.speakerModelPath()
-                                if (modelPath == null) {
-                                    enrollmentStatus = "Download Voiceprint AI first."
-                                    return@Button
-                                }
+                                val modelPath = app.voiceRuntime.speakerModelPath() ?: return@Button
                                 isEnrollingVoice = true
                                 enrollmentStatus = "Speak naturally for 4 seconds…"
                                 scope.launch {
@@ -486,69 +599,6 @@ internal fun ModelsAndSettingsTab(
                         )
                     }
                 }
-            }
-        }
-
-        // Dictation & AI Cleanup Toggles (core visible + collapsible advanced)
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = WaveFlowColors.Surface),
-            border = BorderStroke(1.dp, WaveFlowColors.Border),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "Dictation & AI Cleanup",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WaveFlowColors.TextPrimary,
-                )
-                ToggleRow(
-                    title = "Auto Listen on focus",
-                    subtitle = "Start listening when focusing a field or double-tapping pill",
-                    checked = autoListen,
-                    onCheckedChange = {
-                        autoListen = it
-                        flowPrefs.autoListenOnFocus = it
-                        if (FlowStateBus.state.value.isPillServiceRunning) {
-                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
-                        }
-                    },
-                )
-                ToggleRow(
-                    title = "Continuous listening",
-                    subtitle = "Stay listening across pauses until stopped",
-                    checked = continuousListening,
-                    onCheckedChange = {
-                        continuousListening = it
-                        flowPrefs.continuousListening = it
-                    },
-                )
-                ToggleRow(
-                    title = "Auto AI Fix",
-                    subtitle = "Polish and format dictated text automatically",
-                    checked = autoAiFix,
-                    onCheckedChange = {
-                        autoAiFix = it
-                        flowPrefs.autoAiFixEnabled = it
-                        if (FlowStateBus.state.value.isPillServiceRunning) {
-                            FloatingPillService.sendAction(context, FloatingPillService.ACTION_SYNC_SETTINGS)
-                        }
-                    },
-                )
-                ToggleRow(
-                    title = "Local LLM refinement (Qwen 3)",
-                    subtitle = "Refine dictated sentences on-device",
-                    checked = llmRefine,
-                    onCheckedChange = {
-                        llmRefine = it
-                        flowPrefs.llmRefineEnabled = it
-                    },
-                )
 
                 HorizontalDivider(color = WaveFlowColors.Border)
 
@@ -556,25 +606,34 @@ internal fun ModelsAndSettingsTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { showAdvancedToggles = !showAdvancedToggles }
-                        .padding(vertical = 6.dp),
+                        .clickable { showCleanupDetails = !showCleanupDetails }
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (showAdvancedToggles) "Hide formatting & pill options" else "Formatting & pill options (8)",
+                        text = if (showCleanupDetails) "Hide AI cleanup details" else "Fine-tune AI cleanup (7)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = WaveFlowColors.Primary,
                     )
                     Icon(
-                        imageVector = if (showAdvancedToggles) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        imageVector = if (showCleanupDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
                         tint = WaveFlowColors.Primary,
                     )
                 }
 
-                if (showAdvancedToggles) {
+                if (showCleanupDetails) {
+                    ToggleRow(
+                        title = "Local LLM refinement (Qwen 3)",
+                        subtitle = "Refine dictated sentences on-device",
+                        checked = llmRefine,
+                        onCheckedChange = {
+                            llmRefine = it
+                            flowPrefs.llmRefineEnabled = it
+                        },
+                    )
                     ToggleRow(
                         title = "Remove filler words",
                         subtitle = "Clean out 'um', 'uh', and false starts",
@@ -629,32 +688,12 @@ internal fun ModelsAndSettingsTab(
                             flowPrefs.voiceEditCommandsEnabled = it
                         },
                     )
-                    ToggleRow(
-                        title = "Auto-hide pill when idle",
-                        subtitle = "Show pill only when a text field is focused",
-                        checked = autoHidePill,
-                        onCheckedChange = {
-                            autoHidePill = it
-                            flowPrefs.autoHidePillWhenIdle = it
-                            if (FlowStateBus.state.value.isPillServiceRunning) {
-                                FloatingPillService.sendAction(context, FloatingPillService.ACTION_REFRESH_VISIBILITY)
-                            }
-                        },
-                    )
-                    ToggleRow(
-                        title = "Haptic feedback",
-                        subtitle = "Subtle vibration cue on mic start and stop",
-                        checked = haptics,
-                        onCheckedChange = {
-                            haptics = it
-                            flowPrefs.hapticsEnabled = it
-                        },
-                    )
                 }
             }
         }
+    }
 
-        // Snippets & Personal Dictionary Cards
+    val wordListsSection: @Composable () -> Unit = {
         WordListCard(
             title = "Voice Snippets",
             subtitle = "Expand spoken shortcuts (e.g. \"my email -> me@domain.com\")",
@@ -697,7 +736,6 @@ internal fun ModelsAndSettingsTab(
             },
         )
 
-        // Export / Import Backup Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -726,6 +764,57 @@ internal fun ModelsAndSettingsTab(
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = WaveFlowColors.Primary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Import Lists", fontSize = 13.sp, color = WaveFlowColors.TextPrimary)
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val isExpanded = maxWidth >= 600.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 1040.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (isExpanded) 28.dp else 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(
+                text = "Settings & AI",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = WaveFlowColors.TextPrimary,
+            )
+
+            if (isExpanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        pillAndListeningCard()
+                        cleanupAndIsolationCard()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        offlineAiCard()
+                        wordListsSection()
+                    }
+                }
+            } else {
+                pillAndListeningCard()
+                offlineAiCard()
+                cleanupAndIsolationCard()
+                wordListsSection()
             }
         }
     }

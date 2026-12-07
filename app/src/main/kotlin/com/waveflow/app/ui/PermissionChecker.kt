@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.waveflow.app.field.WaveFlowAccessibilityService
@@ -67,8 +68,23 @@ object PermissionChecker {
 
     fun openAccessibilitySettings(context: Context) {
         FloatingPillService.suppressForSettings(context)
+        val component = ComponentName(context, WaveFlowAccessibilityService::class.java).flattenToString()
+        val args = Bundle().apply {
+            putString(":settings:fragment_args_key", component)
+        }
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .putExtra(":settings:fragment_args_key", component)
+            .putExtra(":settings:show_fragment_args", args)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    fun openAppInfoSettings(context: Context) {
+        FloatingPillService.suppressForSettings(context)
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
 }

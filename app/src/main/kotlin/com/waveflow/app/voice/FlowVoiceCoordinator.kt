@@ -165,6 +165,7 @@ class FlowVoiceCoordinator(
             speechSession.start(
                 continuous = flowPrefs.continuousListening,
                 isolationMode = flowPrefs.speakerIsolationMode,
+                muteAudioFeedback = flowPrefs.muteAudioFeedback,
             )
         }
     }

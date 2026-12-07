@@ -110,13 +110,17 @@ class ModelDownloadWorker(
         val packId = inputData.getString(KEY_PACK_ID) ?: return@coroutineScope Result.failure()
         val pack = ModelCatalog.byId(packId) ?: return@coroutineScope Result.failure()
 
-        runCatching { setForeground(foregroundInfo(notificationText(pack), 0f)) }
-            .onFailure {
-                // Android 12+ refuses a foreground start from the background. The download
-                // still runs; it just does so without a progress notification rather than
-                // crashing the worker.
-                Log.w(TAG, "could not show the download notification", it)
-            }
+        if (!ModelDownloadService.isHostForegroundServiceActive) {
+            runCatching { setForeground(foregroundInfo(notificationText(pack), 0f)) }
+                .onFailure {
+                    // Android 12+ refuses a foreground start from the background. The download
+                    // still runs; it just does so without a progress notification rather than
+                    // crashing the worker.
+                    Log.w(TAG, "could not show the download notification", it)
+                }
+        } else {
+            cancelWorkerNotifications()
+        }
 
         ModelDownloadService.publish(packId, PackState.Downloading(0L, pack.totalBytes))
 
@@ -137,9 +141,11 @@ class ModelDownloadWorker(
                                 KEY_BYTES_TOTAL to state.bytesTotal,
                             ),
                         )
-                        setForeground(
-                            foregroundInfo(notificationText(pack), bundleFraction(pack, state)),
-                        )
+                        if (!ModelDownloadService.isHostForegroundServiceActive) {
+                            setForeground(
+                                foregroundInfo(notificationText(pack), bundleFraction(pack, state)),
+                            )
+                        }
                     }
                     PackState.Verifying -> runCatching { publishStage(pack, ModelDownloadService.STAGE_INSTALLING) }
                     else -> Unit
@@ -324,7 +330,27 @@ class ModelDownloadWorker(
      * which after the accuracy pack became optional would have called a perfectly working
      * install a failure. It now reports what the user can do, not how many files exist.
      */
+    private fun cancelWorkerNotifications() {
+        val manager = applicationContext.getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(NOTIFICATION_ID)
+        manager.cancel(DONE_NOTIFICATION_ID)
+    }
+
     private fun notifyOutcome(pack: ModelPack, installed: Boolean) {
+        // When WaveFlow's persistent foreground notification is active, keep everything inside
+        // that single notification instead of stacking extra per-pack completion notifications.
+        if (ModelDownloadService.isHostForegroundServiceActive) {
+            cancelWorkerNotifications()
+            return
+        }
+        // During a multi-pack bundle download, wait until all bundle packs finish before
+        // posting a single completion notice rather than firing one notification per pack.
+        if (installed && bundlePacks.size > 1) {
+            val allBundleInstalled = bundlePacks.all {
+                it.id == pack.id || app.packInstaller.stateOf(it) == PackState.Installed
+            }
+            if (!allBundleInstalled) return
+        }
         ensureChannel()
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
             ?: return
@@ -334,8 +360,9 @@ class ModelDownloadWorker(
             installed -> applicationContext.getString(R.string.setup_notify_pack_ready, pack.displayName)
             else -> applicationContext.getString(R.string.setup_notify_pack_failed, pack.displayName)
         }
+        manager.cancel(DONE_NOTIFICATION_ID)
         manager.notify(
-            DONE_NOTIFICATION_ID,
+            NOTIFICATION_ID,
             NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(title)
